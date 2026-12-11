@@ -1,0 +1,69 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mxfile host="Electron" agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) draw.io/29.6.6 Chrome/144.0.7559.236 Electron/40.8.4 Safari/537.36" version="29.6.6">
+  <diagram id="dfd-level-0" name="DFD 0 уровня">
+    <mxGraphModel dx="1980" dy="880" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1980" pageHeight="880" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" value="DFD 0 · Контекст системы доставки" style="whiteSpace=wrap;html=1;text;align=left;verticalAlign=middle;strokeColor=none;fillColor=none;fontColor=#17365d;fontSize=30;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="65" y="40" width="1680" height="55" as="geometry" />
+        </mxCell>
+        <mxCell id="system" value="&lt;b&gt;0&lt;br&gt;СИСТЕМА УПРАВЛЕНИЯ&lt;br&gt;СЛУЖБОЙ ДОСТАВКИ&lt;/b&gt;" style="whiteSpace=wrap;html=1;shape=process;fillColor=#fce4d6;strokeColor=#c65911;fontColor=#843c0c;fontSize=19;spacing=12;fontSize=25;" vertex="1" parent="1">
+          <mxGeometry x="740" y="170" width="500" height="570" as="geometry" />
+        </mxCell>
+        <mxCell id="ext_customer" value="КЛИЕНТ" style="whiteSpace=wrap;html=1;shape=rectangle;fillColor=#d9eaf7;strokeColor=#5b9bd5;fontColor=#17365d;fontStyle=1;fontSize=17;fontSize=20;" vertex="1" parent="1">
+          <mxGeometry x="65" y="238" width="245" height="144" as="geometry" />
+        </mxCell>
+        <mxCell id="edge_1" value="Данные клиента и адреса&lt;br&gt;Состав заказа · запрос статуса · отмена" style="edgeStyle=none;noEdgeStyle=1;html=1;rounded=0;fontColor=#23374f;labelBackgroundColor=#ffffff;strokeWidth=1.45;strokeColor=#245d94;fontSize=16;endArrow=block;endFill=1;exitX=1.000000;exitY=0.284722;exitPerimeter=0;entryX=0.000000;entryY=0.191228;entryPerimeter=0;" edge="1" parent="1" source="ext_customer" target="system">
+          <mxGeometry relative="1" x="0" as="geometry">
+            <mxPoint x="0" y="-19" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_2" value="Карточка клиента и адреса&lt;br&gt;Заказ · статус · результат отмены" style="edgeStyle=none;noEdgeStyle=1;html=1;rounded=0;fontColor=#23374f;labelBackgroundColor=#ffffff;strokeWidth=1.45;strokeColor=#245d94;fontSize=16;endArrow=block;endFill=1;exitX=0.000000;exitY=0.312281;exitPerimeter=0;entryX=1.000000;entryY=0.763889;entryPerimeter=0;" edge="1" parent="1" source="system" target="ext_customer">
+          <mxGeometry relative="1" x="0" as="geometry">
+            <mxPoint x="0" y="-19" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="ext_establishment" value="ЗАВЕДЕНИЕ" style="whiteSpace=wrap;html=1;shape=rectangle;fillColor=#d9eaf7;strokeColor=#5b9bd5;fontColor=#17365d;fontStyle=1;fontSize=17;fontSize=20;" vertex="1" parent="1">
+          <mxGeometry x="65" y="528" width="245" height="144" as="geometry" />
+        </mxCell>
+        <mxCell id="edge_3" value="Данные заведения и меню&lt;br&gt;Сигнал готовности · запросы заказов" style="edgeStyle=none;noEdgeStyle=1;html=1;rounded=0;fontColor=#23374f;labelBackgroundColor=#ffffff;strokeWidth=1.45;strokeColor=#99552f;fontSize=16;endArrow=block;endFill=1;exitX=1.000000;exitY=0.284722;exitPerimeter=0;entryX=0.000000;entryY=0.700000;entryPerimeter=0;" edge="1" parent="1" source="ext_establishment" target="system">
+          <mxGeometry relative="1" x="0" as="geometry">
+            <mxPoint x="0" y="-19" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_4" value="Каталог и карточки заказов&lt;br&gt;Результат отметки готовности" style="edgeStyle=none;noEdgeStyle=1;html=1;rounded=0;fontColor=#23374f;labelBackgroundColor=#ffffff;strokeWidth=1.45;strokeColor=#99552f;fontSize=16;endArrow=block;endFill=1;exitX=0.000000;exitY=0.821053;exitPerimeter=0;entryX=1.000000;entryY=0.763889;entryPerimeter=0;" edge="1" parent="1" source="system" target="ext_establishment">
+          <mxGeometry relative="1" x="0" as="geometry">
+            <mxPoint x="0" y="-19" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="ext_courier" value="КУРЬЕР" style="whiteSpace=wrap;html=1;shape=rectangle;fillColor=#d9eaf7;strokeColor=#5b9bd5;fontColor=#17365d;fontStyle=1;fontSize=17;fontSize=20;" vertex="1" parent="1">
+          <mxGeometry x="1670" y="238" width="245" height="144" as="geometry" />
+        </mxCell>
+        <mxCell id="edge_5" value="Смена и координаты · запрос назначений&lt;br&gt;Отметки забора и вручения" style="edgeStyle=none;noEdgeStyle=1;html=1;rounded=0;fontColor=#23374f;labelBackgroundColor=#ffffff;strokeWidth=1.45;strokeColor=#276d64;fontSize=16;endArrow=block;endFill=1;exitX=0.000000;exitY=0.284722;exitPerimeter=0;entryX=1.000000;entryY=0.191228;entryPerimeter=0;" edge="1" parent="1" source="ext_courier" target="system">
+          <mxGeometry relative="1" x="0" as="geometry">
+            <mxPoint x="0" y="-19" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_6" value="Назначения и адреса доставки&lt;br&gt;Результаты отметок" style="edgeStyle=none;noEdgeStyle=1;html=1;rounded=0;fontColor=#23374f;labelBackgroundColor=#ffffff;strokeWidth=1.45;strokeColor=#276d64;fontSize=16;endArrow=block;endFill=1;exitX=1.000000;exitY=0.312281;exitPerimeter=0;entryX=0.000000;entryY=0.763889;entryPerimeter=0;" edge="1" parent="1" source="system" target="ext_courier">
+          <mxGeometry relative="1" x="0" as="geometry">
+            <mxPoint x="0" y="-19" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="ext_admin" value="АДМИНИСТРАТОР" style="whiteSpace=wrap;html=1;shape=rectangle;fillColor=#d9eaf7;strokeColor=#5b9bd5;fontColor=#17365d;fontStyle=1;fontSize=17;fontSize=20;" vertex="1" parent="1">
+          <mxGeometry x="1670" y="528" width="245" height="144" as="geometry" />
+        </mxCell>
+        <mxCell id="edge_7" value="Данные справочников · отметка учебной оплаты&lt;br&gt;Файл импорта · запросы отчётов" style="edgeStyle=none;noEdgeStyle=1;html=1;rounded=0;fontColor=#23374f;labelBackgroundColor=#ffffff;strokeWidth=1.45;strokeColor=#665187;fontSize=16;endArrow=block;endFill=1;exitX=0.000000;exitY=0.284722;exitPerimeter=0;entryX=1.000000;entryY=0.700000;entryPerimeter=0;" edge="1" parent="1" source="ext_admin" target="system">
+          <mxGeometry relative="1" x="0" as="geometry">
+            <mxPoint x="0" y="-19" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_8" value="Результаты управления и импорта&lt;br&gt;Отчёты и показатели" style="edgeStyle=none;noEdgeStyle=1;html=1;rounded=0;fontColor=#23374f;labelBackgroundColor=#ffffff;strokeWidth=1.45;strokeColor=#665187;fontSize=16;endArrow=block;endFill=1;exitX=1.000000;exitY=0.821053;exitPerimeter=0;entryX=0.000000;entryY=0.763889;entryPerimeter=0;" edge="1" parent="1" source="system" target="ext_admin">
+          <mxGeometry relative="1" x="0" as="geometry">
+            <mxPoint x="0" y="-19" as="offset" />
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
