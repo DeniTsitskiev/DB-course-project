@@ -115,3 +115,18 @@ class Order(BaseEntity):
                 (self.id,),
             )
             return [OrderStatusHistory(**row) for row in cur.fetchall()]
+
+    @staticmethod
+    def page(conn, status, customer_id, sort, limit, offset):
+        """При равной дате порядок заказов определяет их идентификатор."""
+        direction = "ASC" if sort == "asc" else "DESC"
+        return conn.execute(
+            f"""
+            SELECT * FROM v_order_details
+            WHERE (%s::order_status IS NULL OR status = %s)
+              AND (%s::bigint IS NULL OR customer_id = %s)
+            ORDER BY created_at {direction}, order_id {direction}
+            LIMIT %s OFFSET %s
+            """,
+            (status, status, customer_id, customer_id, limit, offset),
+        ).fetchall()

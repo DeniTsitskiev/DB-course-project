@@ -61,6 +61,24 @@ class Customer(BaseEntity):
             )
             return cur.fetchall()
 
+    @staticmethod
+    def active_page(conn, limit, offset):
+        return conn.execute(
+            "SELECT * FROM customers WHERE archived_at IS NULL ORDER BY id LIMIT %s OFFSET %s",
+            (limit, offset),
+        ).fetchall()
+
+    @staticmethod
+    def update(conn, customer_id, changes):
+        """Меняет только переданные поля клиента."""
+        fields = psycopg.sql.SQL(", ").join(
+            psycopg.sql.SQL("{} = %s").format(psycopg.sql.Identifier(key)) for key in changes
+        )
+        query = psycopg.sql.SQL(
+            "UPDATE customers SET {} WHERE id = %s AND archived_at IS NULL RETURNING *"
+        ).format(fields)
+        return conn.execute(query, (*changes.values(), customer_id)).fetchone()
+
     def archive(self, conn: psycopg.Connection) -> None:
         """Помечает клиента как архивного, сохраняя его данные в базе."""
         with conn.cursor() as cur:
