@@ -7,6 +7,8 @@ from .base import BaseEntity
 
 @dataclass
 class Courier(BaseEntity):
+    """Курьер, выполняющий доставку заказов."""
+
     table_name: ClassVar[str] = "couriers"
 
     id: int | None
@@ -28,6 +30,7 @@ class Courier(BaseEntity):
         x_m: int | None = None,
         y_m: int | None = None,
     ) -> None:
+        """Обновляет статус смены и, если переданы обе координаты, местоположение курьера."""
         with conn.cursor() as cur:
             if x_m is not None and y_m is not None:
                 cur.execute(
@@ -53,6 +56,7 @@ class Courier(BaseEntity):
         self.on_shift = on_shift
 
     def assign_vehicle(self, conn: psycopg.Connection, vehicle_id: int | None) -> None:
+        """Назначает курьеру транспорт или снимает текущее назначение."""
         with conn.cursor() as cur:
             cur.execute(
                 "UPDATE couriers SET vehicle_id = %s WHERE id = %s",

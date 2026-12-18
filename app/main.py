@@ -5,11 +5,11 @@ import psycopg
 from psycopg import errors as pg_errors
 
 from app.db import Database
-# from app.models.address import Address
+from app.models.address import Address
 from app.models.courier import Courier
-# from app.models.customer import Customer
+from app.models.customer import Customer
 from app.models.delivery import DeliveryAssignment
-# from app.models.establishment import Establishment
+from app.models.establishment import Establishment
 from app.models.order import Order
 from app.models.sector import Sector
 
@@ -93,52 +93,52 @@ def health():
     return {"status": "ok"}
 
 
-# @app.post("/customers", status_code=201)
-# def create_customer(payload: CustomerIn, conn: psycopg.Connection = Depends(get_conn)):
-#     customer = Customer(id=None, **payload.model_dump())
-#     customer.save(conn)
-#     conn.commit()
-#     return customer
+@app.post("/customers", status_code=201)
+def create_customer(payload: CustomerIn, conn: psycopg.Connection = Depends(get_conn)):
+    customer = Customer(id=None, **payload.model_dump())
+    customer.save(conn)
+    conn.commit()
+    return customer
 
 
-# @app.post("/customers/{customer_id}/addresses", status_code=201)
-# def add_customer_address(
-#     customer_id: int, payload: AddressIn, conn: psycopg.Connection = Depends(get_conn)
-# ):
-#     customer = Customer.get_by_id(conn, customer_id)
-#     if not customer:
-#         raise HTTPException(status_code=404, detail="Клиент не найден")
-#     address = Address(
-#         id=None, address_text=payload.address_text, x_m=payload.x_m, y_m=payload.y_m
-#     )
-#     customer.add_address(conn, address, label=payload.label)
-#     conn.commit()
-#     return {"id": address.id, "customer_id": customer_id, "label": payload.label}
+@app.post("/customers/{customer_id}/addresses", status_code=201)
+def add_customer_address(
+    customer_id: int, payload: AddressIn, conn: psycopg.Connection = Depends(get_conn)
+):
+    customer = Customer.get_by_id(conn, customer_id)
+    if not customer:
+        raise HTTPException(status_code=404, detail="Клиент не найден")
+    address = Address(
+        id=None, address_text=payload.address_text, x_m=payload.x_m, y_m=payload.y_m
+    )
+    customer.add_address(conn, address, label=payload.label)
+    conn.commit()
+    return {"id": address.id, "customer_id": customer_id, "label": payload.label}
 
 
-# @app.get("/customers/{customer_id}/addresses")
-# def list_customer_addresses(customer_id: int, conn: psycopg.Connection = Depends(get_conn)):
-#     customer = Customer.get_by_id(conn, customer_id)
-#     if not customer:
-#         raise HTTPException(status_code=404, detail="Клиент не найден")
-#     return customer.get_saved_addresses(conn)
+@app.get("/customers/{customer_id}/addresses")
+def list_customer_addresses(customer_id: int, conn: psycopg.Connection = Depends(get_conn)):
+    customer = Customer.get_by_id(conn, customer_id)
+    if not customer:
+        raise HTTPException(status_code=404, detail="Клиент не найден")
+    return customer.get_saved_addresses(conn)
 
 
-# @app.get("/establishments")
-# def list_establishments(
-#     limit: int = Query(20, ge=1, le=100),
-#     offset: int = Query(0, ge=0),
-#     conn: psycopg.Connection = Depends(get_conn),
-# ):
-#     return Establishment.list_all(conn, limit=limit, offset=offset)
+@app.get("/establishments")
+def list_establishments(
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    conn: psycopg.Connection = Depends(get_conn),
+):
+    return Establishment.list_all(conn, limit=limit, offset=offset)
 
 
-# @app.get("/establishments/{establishment_id}/menu")
-# def get_menu(establishment_id: int, conn: psycopg.Connection = Depends(get_conn)):
-#     est = Establishment.get_by_id(conn, establishment_id)
-#     if not est:
-#         raise HTTPException(status_code=404, detail="Заведение не найдено")
-#     return est.get_menu(conn)
+@app.get("/establishments/{establishment_id}/menu")
+def get_menu(establishment_id: int, conn: psycopg.Connection = Depends(get_conn)):
+    est = Establishment.get_by_id(conn, establishment_id)
+    if not est:
+        raise HTTPException(status_code=404, detail="Заведение не найдено")
+    return est.get_menu(conn)
 
 
 @app.patch("/couriers/{courier_id}/availability")
