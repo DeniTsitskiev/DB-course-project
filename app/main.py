@@ -6,12 +6,12 @@ from psycopg import errors as pg_errors
 
 from app.db import Database
 # from app.models.address import Address
-# from app.models.courier import Courier
+from app.models.courier import Courier
 # from app.models.customer import Customer
-# from app.models.delivery import DeliveryAssignment
+from app.models.delivery import DeliveryAssignment
 # from app.models.establishment import Establishment
-# from app.models.order import Order
-# from app.models.sector import Sector
+from app.models.order import Order
+from app.models.sector import Sector
 
 app = FastAPI(title="Delivery API (OOP)", version="1.0.0")
 db = Database()
@@ -141,110 +141,110 @@ def health():
 #     return est.get_menu(conn)
 
 
-# @app.patch("/couriers/{courier_id}/availability")
-# def update_courier(
-#     courier_id: int,
-#     payload: CourierAvailabilityIn,
-#     conn: psycopg.Connection = Depends(get_conn),
-# ):
-#     courier = Courier.get_by_id(conn, courier_id)
-#     if not courier:
-#         raise HTTPException(status_code=404, detail="Курьер не найден")
-#     courier.update_availability(
-#         conn, payload.on_shift, payload.location_x_m, payload.location_y_m
-#     )
-#     conn.commit()
-#     return courier
+@app.patch("/couriers/{courier_id}/availability")
+def update_courier(
+    courier_id: int,
+    payload: CourierAvailabilityIn,
+    conn: psycopg.Connection = Depends(get_conn),
+):
+    courier = Courier.get_by_id(conn, courier_id)
+    if not courier:
+        raise HTTPException(status_code=404, detail="Курьер не найден")
+    courier.update_availability(
+        conn, payload.on_shift, payload.location_x_m, payload.location_y_m
+    )
+    conn.commit()
+    return courier
 
 
-# @app.post("/sectors/{sector_id}/dispatch")
-# def dispatch_sector(sector_id: int, conn: psycopg.Connection = Depends(get_conn)):
-#     sector = Sector.get_by_id(conn, sector_id)
-#     if not sector:
-#         raise HTTPException(status_code=404, detail="Сектор не найден")
-#     order_id = sector.dispatch_next_order(conn)
-#     conn.commit()
-#     return {"sector_id": sector_id, "assigned_order_id": order_id}
+@app.post("/sectors/{sector_id}/dispatch")
+def dispatch_sector(sector_id: int, conn: psycopg.Connection = Depends(get_conn)):
+    sector = Sector.get_by_id(conn, sector_id)
+    if not sector:
+        raise HTTPException(status_code=404, detail="Сектор не найден")
+    order_id = sector.dispatch_next_order(conn)
+    conn.commit()
+    return {"sector_id": sector_id, "assigned_order_id": order_id}
 
 
-# @app.post("/orders", status_code=201)
-# def create_order(payload: OrderIn, conn: psycopg.Connection = Depends(get_conn)):
-#     order = Order.create(
-#         conn,
-#         customer_id=payload.customer_id,
-#         delivery_address_id=payload.delivery_address_id,
-#         establishment_id=payload.establishment_id,
-#         items=[i.model_dump() for i in payload.items],
-#     )
-#     conn.commit()
-#     return order
+@app.post("/orders", status_code=201)
+def create_order(payload: OrderIn, conn: psycopg.Connection = Depends(get_conn)):
+    order = Order.create(
+        conn,
+        customer_id=payload.customer_id,
+        delivery_address_id=payload.delivery_address_id,
+        establishment_id=payload.establishment_id,
+        items=[i.model_dump() for i in payload.items],
+    )
+    conn.commit()
+    return order
 
 
-# @app.get("/orders/{order_id}")
-# def get_order(order_id: int, conn: psycopg.Connection = Depends(get_conn)):
-#     order = Order.get_by_id(conn, order_id)
-#     if not order:
-#         raise HTTPException(status_code=404, detail="Заказ не найден")
-#     assignment = DeliveryAssignment.get_by_order(conn, order_id)
-#     return {
-#         "order": order,
-#         "items": order.get_items(conn),
-#         "history": order.get_history(conn),
-#         "assignment": assignment,
-#     }
+@app.get("/orders/{order_id}")
+def get_order(order_id: int, conn: psycopg.Connection = Depends(get_conn)):
+    order = Order.get_by_id(conn, order_id)
+    if not order:
+        raise HTTPException(status_code=404, detail="Заказ не найден")
+    assignment = DeliveryAssignment.get_by_order(conn, order_id)
+    return {
+        "order": order,
+        "items": order.get_items(conn),
+        "history": order.get_history(conn),
+        "assignment": assignment,
+    }
 
 
-# @app.post("/orders/{order_id}/ready")
-# def mark_ready(order_id: int, conn: psycopg.Connection = Depends(get_conn)):
-#     order = Order.get_by_id(conn, order_id)
-#     if not order:
-#         raise HTTPException(status_code=404, detail="Заказ не найден")
-#     res = order.mark_ready(conn)
-#     conn.commit()
-#     return res
+@app.post("/orders/{order_id}/ready")
+def mark_ready(order_id: int, conn: psycopg.Connection = Depends(get_conn)):
+    order = Order.get_by_id(conn, order_id)
+    if not order:
+        raise HTTPException(status_code=404, detail="Заказ не найден")
+    res = order.mark_ready(conn)
+    conn.commit()
+    return res
 
 
-# @app.post("/orders/{order_id}/pickup")
-# def pickup_order(
-#     order_id: int, payload: CourierActionIn, conn: psycopg.Connection = Depends(get_conn)
-# ):
-#     order = Order.get_by_id(conn, order_id)
-#     if not order:
-#         raise HTTPException(status_code=404, detail="Заказ не найден")
-#     res = order.pickup(conn, payload.courier_id)
-#     conn.commit()
-#     return res
+@app.post("/orders/{order_id}/pickup")
+def pickup_order(
+    order_id: int, payload: CourierActionIn, conn: psycopg.Connection = Depends(get_conn)
+):
+    order = Order.get_by_id(conn, order_id)
+    if not order:
+        raise HTTPException(status_code=404, detail="Заказ не найден")
+    res = order.pickup(conn, payload.courier_id)
+    conn.commit()
+    return res
 
 
-# @app.post("/orders/{order_id}/deliver")
-# def deliver_order(
-#     order_id: int, payload: CourierActionIn, conn: psycopg.Connection = Depends(get_conn)
-# ):
-#     order = Order.get_by_id(conn, order_id)
-#     if not order:
-#         raise HTTPException(status_code=404, detail="Заказ не найден")
-#     res = order.deliver(conn, payload.courier_id)
-#     conn.commit()
-#     return res
+@app.post("/orders/{order_id}/deliver")
+def deliver_order(
+    order_id: int, payload: CourierActionIn, conn: psycopg.Connection = Depends(get_conn)
+):
+    order = Order.get_by_id(conn, order_id)
+    if not order:
+        raise HTTPException(status_code=404, detail="Заказ не найден")
+    res = order.deliver(conn, payload.courier_id)
+    conn.commit()
+    return res
 
 
-# @app.post("/orders/{order_id}/pay")
-# def pay_order(order_id: int, conn: psycopg.Connection = Depends(get_conn)):
-#     order = Order.get_by_id(conn, order_id)
-#     if not order:
-#         raise HTTPException(status_code=404, detail="Заказ не найден")
-#     res = order.pay(conn)
-#     conn.commit()
-#     return res
+@app.post("/orders/{order_id}/pay")
+def pay_order(order_id: int, conn: psycopg.Connection = Depends(get_conn)):
+    order = Order.get_by_id(conn, order_id)
+    if not order:
+        raise HTTPException(status_code=404, detail="Заказ не найден")
+    res = order.pay(conn)
+    conn.commit()
+    return res
 
 
-# @app.post("/orders/{order_id}/cancel")
-# def cancel_order(
-#     order_id: int, payload: CancelIn, conn: psycopg.Connection = Depends(get_conn)
-# ):
-#     order = Order.get_by_id(conn, order_id)
-#     if not order:
-#         raise HTTPException(status_code=404, detail="Заказ не найден")
-#     res = order.cancel(conn, payload.customer_id)
-#     conn.commit()
-#     return res
+@app.post("/orders/{order_id}/cancel")
+def cancel_order(
+    order_id: int, payload: CancelIn, conn: psycopg.Connection = Depends(get_conn)
+):
+    order = Order.get_by_id(conn, order_id)
+    if not order:
+        raise HTTPException(status_code=404, detail="Заказ не найден")
+    res = order.cancel(conn, payload.customer_id)
+    conn.commit()
+    return res
