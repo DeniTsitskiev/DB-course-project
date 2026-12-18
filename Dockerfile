@@ -7,6 +7,6 @@ COPY data/products.csv data/products.csv
 COPY app app
 COPY tests tests
 COPY migrations migrations
-COPY alembic.ini setup_db.py functions.sql triggers.sql ./
+COPY alembic.ini setup_db.py functions.sql triggers.sql views.sql analytics.sql ./
 USER 10001
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
