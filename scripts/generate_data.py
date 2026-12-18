@@ -185,4 +185,5 @@ if __name__ == "__main__":
         parser.error("Для четырёх текущих состояний нужно минимум 4 заказа")
     with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
         generate(conn, args.orders, args.seed)
+        conn.execute("REFRESH MATERIALIZED VIEW mv_daily_sales")
     print(f"Загружено заказов {args.orders}, seed {args.seed}")
