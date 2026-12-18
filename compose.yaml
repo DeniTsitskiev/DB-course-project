@@ -1,0 +1,38 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: delivery
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run python create_env.py}
+      OWNER_PASSWORD: ${OWNER_PASSWORD:?Run python create_env.py}
+      DELIVERY_APP_DB_PASSWORD: ${DELIVERY_APP_DB_PASSWORD:?Run python create_env.py}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - ./schema.sql:/schema.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "delivery"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  migrate:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://delivery_owner@db/delivery
+      PGPASSWORD: ${OWNER_PASSWORD}
+    command: ["alembic", "upgrade", "head"]
+  api:
+    build: .
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      DELIVERY_APP_DATABASE_URL: postgresql://delivery_app@db/delivery
+      PGPASSWORD: ${DELIVERY_APP_DB_PASSWORD}
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+volumes:
+  pgdata:

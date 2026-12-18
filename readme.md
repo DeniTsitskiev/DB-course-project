@@ -21,154 +21,138 @@
 │       └── delivery.py        # DeliveryAssignment
 ├── tests/
 │   └── test_oop_api.py        # pytest-тесты бизнес-логики с отчётами Allure
-├── schema.sql                 # SQL-схема (таблицы, сетка 4x4, функции, роль, демо-данные)
-└── README.md
+├── schema.sql                 # SQL-схема (таблицы, сетка 4x4, демо-данные)
+├── init.sql                   # Роли и создание базовой схемы
+├── migrations/                # Alembic и SQL-функции
+├── compose.yaml               # PostgreSQL 17, миграции и FastAPI
+└── readme.md
 ```
 
 ---
 
-## 2. Требования к окружению
+## 2. Запуск через Docker Compose
 
-* **Python 3.10+** (проверено на 3.12 / 3.13)
-* **Docker Desktop / Docker Engine** (для контейнера с PostgreSQL 17)
-* **Allure CLI** (опционально, для просмотра HTML-отчёта тестов):
-  * Через Scoop (Windows): `scoop install allure`
-  * Через Winget (Windows): `winget install Qameta.Allure`
+Нужны Docker Compose v2 или новее и Python 3 для генерации локальных паролей.
+Выполните команды из корня репозитория.
 
----
-
-## 3. Переменные окружения
-
-Секреты и строки подключения **не хранятся в исходном коде** (требование ТЗ) и передаются через переменные окружения.
-
-| Переменная | Обязательна | Назначение | Пример значения |
-| --- | :---: | --- | --- |
-| `DELIVERY_APP_DATABASE_URL` | **Да** (для API и тестов) | Строка подключения `psycopg` под ограниченной прикладной ролью `delivery_app` | `postgresql://delivery_app:app_secret@127.0.0.1:5432/delivery` |
-| `API_BASE_URL` | Нет (только для тестов) | Если задана, `pytest` отправляет реальные HTTP-запросы на указанный сервер (запросы будут видны в логах `uvicorn`). Если не задана — используется встроенный `TestClient` в памяти | `http://127.0.0.1:8000` |
-| `DATABASE_URL` | Нет (для админ-скриптов/Alembic) | Строка подключения владельца БД `delivery_owner` | `postgresql+psycopg://delivery_owner:owner_secret@127.0.0.1:5432/delivery` |
-
----
-
-## 4. Установка зависимостей
-
-Откройте терминал в корне репозитория и создайте виртуальное окружение.
-
-**Windows PowerShell:**
-```powershell
-python -m venv venv
-.\venv\Scripts\python.exe -m pip install --upgrade pip
-pip install -r .\requirements.txt
-```
-
-**Linux / macOS / Git Bash:**
-```bash
-python3 -m venv venv
-source venv/bin/activate
-pip install --upgrade pip
-pip install fastapi "uvicorn[standard]" "psycopg[binary]" pydantic pytest httpx allure-pytest
-```
-
----
-
-## 5. Запуск базы данных (PostgreSQL 17)
-
-### Вариант А: Отдельный контейнер с PostgreSQL + `schema.sql`
-
-**1. Создайте и запустите контейнер:**
-```powershell
-docker run -d `
-  --name delivery-db `
-  -e POSTGRES_DB=delivery `
-  -e POSTGRES_USER=delivery_owner `
-  -e POSTGRES_PASSWORD=owner_secret `
-  -p 127.0.0.1:5432:5432 `
-  postgres:17
-```
-
-**2. Примените схему, функции, роль `delivery_app` и тестовые данные:**
-```powershell
-docker cp schema.sql delivery-db:/tmp/schema.sql
-docker exec -i delivery-db psql -U delivery_owner -d delivery -f /tmp/schema.sql
-```
-
-> Если контейнер уже создавался ранее и был остановлен, просто запустите его:
-> `docker start delivery-db`
-
-### Вариант Б: Через Docker Compose (если в репозитории есть `compose.yaml`)
-```powershell
-$env:POSTGRES_PASSWORD = 'owner_secret'
-$env:DELIVERY_APP_DB_PASSWORD = 'app_secret'
-docker compose up -d --build api
+~~~powershell
+python create_env.py
+docker compose up --build -d
 docker compose ps -a
-```
+~~~
 
----
+Первую команду выполняйте один раз. Она создаёт игнорируемый Git файл
+`.env` и отказывается перезаписывать его. Можно заполнить копию
+`.env.example` самостоятельно. Используйте разные случайные значения.
+Если порт 8000 занят, укажите другой `API_PORT` в `.env`.
 
-## 6. Запуск API-сервиса
+- [Swagger UI](http://127.0.0.1:8000/docs)
+- [Проверка связи с БД](http://127.0.0.1:8000/health)
 
-Задайте переменную окружения `DELIVERY_APP_DATABASE_URL` и запустите Uvicorn.
+PostgreSQL хранит данные в томе pgdata. Порт БД доступен внутри сети Compose.
+При первом старте init.sql создаёт роли и выполняет schema.sql от имени
+delivery_owner. После готовности PostgreSQL сервис migrate выполняет
+`alembic upgrade head`. Код завершения 0 у migrate означает успех.
+API запускается под delivery_app после успешной миграции.
 
-**Windows PowerShell:**
-```powershell
-$env:DELIVERY_APP_DATABASE_URL = "postgresql://delivery_app:app_secret@127.0.0.1:5432/delivery"
-.\venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
-```
+~~~powershell
+docker compose logs db migrate api
+docker compose exec db psql -U postgres -d delivery
+docker compose down
+~~~
 
-**Linux / macOS / Git Bash:**
-```bash
-export DELIVERY_APP_DATABASE_URL="postgresql://delivery_app:app_secret@127.0.0.1:5432/delivery"
-./venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
-```
+Обычная остановка сохраняет данные. Изменение паролей в файле окружения
+не меняет пароли внутри уже созданного тома.
 
-**Проверка работоспособности:**
-* Health-check: `http://127.0.0.1:8000/health` (ожидаемый ответ: `{"status": "ok"}`)
-* Интерактивная документация Swagger UI: `http://127.0.0.1:8000/docs`
+## 3. Миграции
 
----
+Базовая схема содержит таблицы и демоданные без двух новых полей.
+Диаграммы описывают состояние после обеих миграций.
 
-## 7. Запуск тестов (`pytest` + Allure)
+| Версия | Изменение |
+|---|---|
+| 001_delivery_comment | Добавляет необязательный комментарий к заказу и устанавливает функции |
+| 002_active_sector | Добавляет флаг активности сектора и проверку при создании заказа |
 
-В тестах проверяются:
-1. `test_oop_customer_and_address_rollback` — атомарность транзакций и откат (`ROLLBACK`) при работе через ООП-классы.
-2. `test_api_out_of_zone_order_422` — бизнес-ограничение зоны доставки `[-3000, 3000)` и маппинг ошибки БД в HTTP `422`.
-3. `test_api_full_order_lifecycle` — сквозной цикл заказа (`placed` → `ready` → `pickup` → `deliver` → `pay`) и запись истории статусов.
-4. `test_api_concurrent_ready_no_double_assign` — конкурентный вызов `/ready` из двух потоков (защита от двойного назначения одного курьера).
+Существующие секторы по умолчанию активны. Если поле уже есть, значения
+сохраняются. Отключение сектора запрещает новые заказы, текущие можно завершать.
+Откат версий удаляет соответствующие столбцы вместе с их содержимым.
 
-### Вариант 1: Запуск в памяти (`TestClient`, без запущенного `uvicorn`)
+Для демонстрации по шагам на новом отдельном томе выполните в PowerShell:
 
-**PowerShell:**
-```powershell
-$env:DELIVERY_APP_DATABASE_URL = "postgresql://delivery_app:app_secret@127.0.0.1:5432/delivery"
-Remove-Item Env:API_BASE_URL -ErrorAction SilentlyContinue
-.\venv\Scripts\python.exe -m pytest tests/test_oop_api.py --alluredir=allure-results --clean-alluredir -v
-```
+~~~powershell
+docker compose -p deliverydemo up -d --wait db
+docker compose -p deliverydemo build migrate
+docker compose -p deliverydemo run --rm migrate alembic upgrade 001_delivery_comment
+docker compose -p deliverydemo run --rm migrate alembic upgrade head
+docker compose -p deliverydemo run --rm migrate alembic current
+docker compose -p deliverydemo down
+~~~
 
-### Вариант 2: Запуск против работающего сервера (запросы видны в логах API)
+При обновлении старой БД сначала сделайте резервную копию и проверьте
+обновление на копии. Нужны существующие таблицы, роль delivery_app и
+права владельца на таблицы и функции. Для старой схемы проверьте также,
+что у PUBLIC нет CREATE на public. Смените ранее опубликованный пароль роли.
+Не выполняйте init.sql повторно. Установите переменную DATABASE_URL владельца
+в формате postgresql://имя@хост/база и передайте пароль через PGPASSWORD
+или файл паролей PostgreSQL. Остановите старый API и выполните:
 
-Откройте **второй терминал** (в первом должен работать `uvicorn` на порту `8000`):
+~~~powershell
+python -m pip install -r requirements.txt
+python -m alembic upgrade head
+python -m alembic current
+~~~
 
-**PowerShell:**
-```powershell
-$env:DELIVERY_APP_DATABASE_URL = "postgresql://delivery_app:app_secret@127.0.0.1:5432/delivery"
-$env:API_BASE_URL = "http://127.0.0.1:8000"
-.\venv\Scripts\python.exe -m pytest tests/test_oop_api.py --alluredir=allure-results --clean-alluredir -v
-```
+Для локального запуска API укажите DELIVERY_APP_DATABASE_URL с ролью
+delivery_app, переключите PGPASSWORD на пароль приложения и выполните
+`python -m uvicorn app.main:app`. Для Compose эти параметры уже настроены.
 
-### Просмотр HTML-отчёта Allure
+## 4. Демонстрация через Swagger
 
-После завершения тестов выполните:
-```powershell
-allure serve allure-results
-```
-В браузере откроется отчёт с пошаговой детализацией и JSON-вложениями промежуточных состояний БД (созданный заказ, позиции, история статусов, назначения курьеров, результат `ROLLBACK`).
+На свежей базе отправьте POST /orders с телом
 
----
+~~~json
+{
+  "customer_id": 1,
+  "delivery_address_id": 1,
+  "establishment_id": 1,
+  "items": [{"product_id": 1, "quantity": 2}],
+  "delivery_comment": "Позвонить в домофон"
+}
+~~~
 
-## 8. Частые проблемы и решения
+Сохраните полученный id. Вызовите POST /orders/{id}/ready и проверьте
+назначение через GET /orders/{id}. Для pickup и deliver передайте
+`{"courier_id": 1}`, подставив назначенного курьера. Затем вызовите pay.
+Оплата разрешена только после вручения. Повторная отметка сохраняет первое время.
+Если курьер занят, заказ ожидает назначения через POST /sectors/{sector_id}/dispatch.
 
-| Симптом | Причина и решение |
-| --- | --- |
-| `503 Service Unavailable` / `connection to server at "127.0.0.1", port 5432 failed` | Контейнер PostgreSQL не запущен или слушает другой порт. Проверьте `docker ps` и при необходимости выполните `docker start delivery-db`. |
-| `RuntimeError: Не задана переменная окружения DELIVERY_APP_DATABASE_URL` | Задайте `$env:DELIVERY_APP_DATABASE_URL` в текущем окне терминала перед запуском `uvicorn` или `pytest`. |
-| `invalid input value for enum order_status: "pickup"` | В вашей схеме БД функция `advance_delivery` принимает значения enum `order_status`: используйте `'out_for_delivery'::order_status` и `'delivered'::order_status` в `app/models/order.py`. |
-| В логах `uvicorn` нет запросов от `pytest` | Не задана переменная `API_BASE_URL` — тесты выполняются через встроенный `TestClient` в памяти. Задайте `$env:API_BASE_URL = "http://127.0.0.1:8000"`. |
+## 5. Тесты
+
+Используйте отдельный проект Compose с исходными демоданными и одним свободным
+курьером. Тесты создают заказы и адреса. В PowerShell:
+
+~~~powershell
+$env:API_PORT = "18000"
+docker compose -p deliverytest up --build -d
+docker compose -p deliverytest exec api python -m pytest -q -p no:cacheprovider
+docker compose -p deliverytest exec -e API_BASE_URL=http://localhost:8000 api python -m pytest -q -p no:cacheprovider
+docker compose -p deliverytest down
+Remove-Item Env:API_PORT
+~~~
+
+Первый прогон использует TestClient, второй отправляет запросы в запущенный
+API. Оба работают с настоящим PostgreSQL. Для Allure добавьте к команде
+pytest `--alluredir=/tmp/allure-results`, до остановки скопируйте результаты
+командой `docker compose -p deliverytest cp api:/tmp/allure-results ./allure-results`
+и запустите `allure serve allure-results` с установленным Allure CLI.
+
+Для проверки архивирования, отключённых секторов, отмены и прав доступа
+выполните до остановки тестовой базы:
+
+~~~powershell
+$OutputEncoding = [Text.Encoding]::UTF8
+Get-Content tests/check_rules.sql -Raw -Encoding utf8 | docker compose -p deliverytest exec -T db psql -U delivery_owner -d delivery -v ON_ERROR_STOP=1
+~~~
+
+Скрипт завершает транзакцию откатом. Значения последовательностей могут увеличиться.

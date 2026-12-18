@@ -4,6 +4,7 @@ import os
 import allure
 import httpx
 import pytest
+import psycopg
 from fastapi.testclient import TestClient
 
 from app.main import app, db
@@ -112,6 +113,7 @@ def test_api_full_order_lifecycle(client):
                     client.get(f"/orders/{order_id}").json())
 
     with allure.step("2. Заведение помечает заказ готовым (mark_order_ready)"):
+        assert client.post(f"/orders/{order_id}/pay").status_code == 422
         ready_resp = client.post(f"/orders/{order_id}/ready")
         assert ready_resp.status_code == 200
         detail = client.get(f"/orders/{order_id}").json()
@@ -120,22 +122,22 @@ def test_api_full_order_lifecycle(client):
         assert len(detail["history"]) >= 2
 
     assignment = detail["assignment"]
-    if assignment:
-        cid = assignment["courier_id"]
-        with allure.step(f"3. Курьер #{cid} забирает заказ (pickup -> out_for_delivery)"):
-            pickup_resp = client.post(
-                f"/orders/{order_id}/pickup", json={"courier_id": cid})
-            assert pickup_resp.status_code == 200
-            attach_json("Состояние БД: после pickup",
-                        client.get(f"/orders/{order_id}").json())
+    assert assignment is not None
+    cid = assignment["courier_id"]
+    with allure.step(f"3. Курьер #{cid} забирает заказ (pickup -> out_for_delivery)"):
+        pickup_resp = client.post(
+            f"/orders/{order_id}/pickup", json={"courier_id": cid})
+        assert pickup_resp.status_code == 200
+        attach_json("Состояние БД: после pickup",
+                    client.get(f"/orders/{order_id}").json())
 
-        with allure.step(f"4. Курьер #{cid} вручает заказ (deliver -> delivered)"):
-            deliver_resp = client.post(
-                f"/orders/{order_id}/deliver", json={"courier_id": cid})
-            assert deliver_resp.status_code == 200
-            after_deliver = client.get(f"/orders/{order_id}").json()
-            attach_json("Состояние БД: после deliver", after_deliver)
-            assert after_deliver["order"]["status"] == "delivered"
+    with allure.step(f"4. Курьер #{cid} вручает заказ (deliver -> delivered)"):
+        deliver_resp = client.post(
+            f"/orders/{order_id}/deliver", json={"courier_id": cid})
+        assert deliver_resp.status_code == 200
+        after_deliver = client.get(f"/orders/{order_id}").json()
+        attach_json("Состояние БД: после deliver", after_deliver)
+        assert after_deliver["order"]["status"] == "delivered"
 
     with allure.step("5. Учебная отметка об оплате (mark_order_paid)"):
         pay_resp = client.post(f"/orders/{order_id}/pay")
@@ -187,5 +189,34 @@ def test_api_concurrent_ready_no_double_assign(client):
             "Итоговые назначения в delivery_assignments",
             {"order_1_assignment": a1, "order_2_assignment": a2},
         )
-        if a1 and a2:
-            assert a1["courier_id"] != a2["courier_id"]
+        assert sum(a is not None for a in (a1, a2)) == 1
+        states = [client.get(f"/orders/{oid}").json()["order"]["status"] for oid in (id1, id2)]
+        assert sorted(states) == ["awaiting_courier", "courier_assigned"]
+
+    for oid, assignment in ((id1, a1), (id2, a2)):
+        if assignment:
+            for action in ("pickup", "deliver"):
+                response = client.post(
+                    f"/orders/{oid}/{action}", json={"courier_id": assignment["courier_id"]}
+                )
+                assert response.status_code == 200
+        else:
+            assert client.post(f"/orders/{oid}/cancel", json={"customer_id": 1}).status_code == 200
+
+
+@pytest.mark.parametrize("items", [
+    [],
+    [{"product_id": 1, "quantity": 1}, {"product_id": -1, "quantity": 1}],
+])
+def test_invalid_order_is_atomic(items):
+    counts = """
+        SELECT (SELECT count(*) FROM orders) AS orders,
+               (SELECT count(*) FROM order_items) AS items,
+               (SELECT count(*) FROM order_status_history) AS history
+    """
+    with db.connection() as conn:
+        before = conn.execute(counts).fetchone()
+        with pytest.raises(psycopg.errors.RaiseException):
+            with conn.transaction():
+                conn.execute("SELECT create_order(1, 1, 1, %s::jsonb)", (json.dumps(items),))
+        assert conn.execute(counts).fetchone() == before

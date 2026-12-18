@@ -46,6 +46,7 @@ class OrderIn(BaseModel):
     delivery_address_id: int = Field(..., gt=0)
     establishment_id: int = Field(..., gt=0)
     items: list[OrderItemIn] = Field(..., min_length=1)
+    delivery_comment: str | None = None
 
 
 class CourierAvailabilityIn(BaseModel):
@@ -175,6 +176,7 @@ def create_order(payload: OrderIn, conn: psycopg.Connection = Depends(get_conn))
         delivery_address_id=payload.delivery_address_id,
         establishment_id=payload.establishment_id,
         items=[i.model_dump() for i in payload.items],
+        delivery_comment=payload.delivery_comment,
     )
     conn.commit()
     return order
