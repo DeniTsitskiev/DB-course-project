@@ -207,6 +207,28 @@ def test_api_concurrent_ready_no_double_assign(client):
             assert client.post(f"/orders/{oid}/cancel", json={"customer_id": 1}).status_code == 200
 
 
+@allure.feature("Доставка")
+@allure.title("После вручения курьер получает ожидающий заказ через dispatch")
+def test_dispatch_waiting_order(client):
+    # На исходной базе два заказа делят одного курьера в одном секторе.
+    payload = {"customer_id": 1, "delivery_address_id": 1, "establishment_id": 1,
+               "items": [{"product_id": 1, "quantity": 1}]}
+    first = client.post("/orders", json=payload).json()
+    second = client.post("/orders", json=payload).json()
+    dispatch = f"/sectors/{first['sector_id']}/dispatch"
+    courier = client.post(f"/orders/{first['id']}/ready").json()["courier_id"]
+    assert client.post(f"/orders/{second['id']}/ready").json()["status"] == "awaiting_courier"
+    assert client.post(dispatch).json()["assigned_order_id"] is None
+
+    for order in (first, second):
+        path = f"/orders/{order['id']}"
+        if order is second:
+            assert client.post(dispatch).json()["assigned_order_id"] == second["id"]
+            assert client.get(path).json()["assignment"]["courier_id"] == courier
+        for action in ("pickup", "deliver"):
+            assert client.post(f"{path}/{action}", json={"courier_id": courier}).status_code == 200
+
+
 def create_test_order(conn):
     return Order.create(conn, 1, 1, 1, [{"product_id": 1, "quantity": 1}])
 
@@ -333,6 +355,8 @@ def test_customer_crud(client):
     response = client.post("/customers", json=data)
     assert response.status_code == 201
     cid = response.json()["id"]
+    # Повторный телефон нарушает UNIQUE. API должен вернуть конфликт.
+    assert client.post("/customers", json=data).status_code == 409
     path = f"/customers/{cid}"
     assert client.patch(path, json={"phone": None}).status_code == 422
     updated = client.patch(path, json={"first_name": "Елена"}).json()

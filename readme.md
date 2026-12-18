@@ -1,6 +1,8 @@
 # Курсовой проект «Доставка» (OOP FastAPI + PostgreSQL)
 
-Информационная система для управления доставкой заказов из заведений. Основная бизнес-логика, ограничения целостности, транзакции и защита от конкурентного доступа реализованы на стороне **PostgreSQL 17**, а **FastAPI** предоставляет REST API поверх ООП-моделей сущностей.
+Система ведёт заказы от оформления до вручения и оплаты. **PostgreSQL 17** проверяет бизнес-правила, фиксирует цены и распределяет курьеров. **FastAPI** принимает запросы, вызывает методы моделей через psycopg и подтверждает транзакции.
+
+[Аудит по ТЗ и подготовка к защите](docs/audit.md) · [ER-диаграмма](docs/ER_Chen_Attributes.drawio) · [DFD 0](docs/DFD_Level_0.drawio) · [DFD 1](docs/DFD_Level_1.drawio) · [Замеры производительности](docs/optimization.md)
 
 ---
 
@@ -11,7 +13,7 @@
 │   ├── db.py                  # Класс Database (подключение под ролью delivery_app)
 │   ├── main.py                # FastAPI-приложение, эндпоинты и маппинг ошибок БД -> HTTP
 │   └── models/
-│       ├── base.py            # Базовый класс BaseEntity (общие методы CRUD)
+│       ├── base.py            # BaseEntity, чтение по ID и списком
 │       ├── address.py         # Address
 │       ├── customer.py        # Customer, CustomerAddress (M:N)
 │       ├── establishment.py   # Establishment, Product
@@ -20,7 +22,13 @@
 │       ├── order.py           # Order, OrderItem, OrderStatusHistory
 │       └── delivery.py        # DeliveryAssignment
 ├── tests/
+│   ├── check_rules.sql        # Ограничения, права, история и аудит
+│   ├── check_data.sql         # Связи и даты после генерации
+│   ├── check_analytics.py     # Четыре проверки с известными ответами
 │   └── test_oop_api.py        # pytest-тесты бизнес-логики с отчётами Allure
+├── docs/                      # ТЗ, схемы, аудит и результаты измерений
+├── scripts/                   # Генерация данных и импорт меню из CSV
+├── optimization.sql           # Сравнение планов, времени чтения и записи
 ├── schema.sql                 # SQL-схема (таблицы, сетка 4x4, демо-данные)
 ├── functions.sql              # Операции с заказами и права приложения
 ├── setup_db.py                # Запуск миграций и загрузка SQL
@@ -41,15 +49,23 @@
 Выполните команды из корня репозитория.
 
 ~~~powershell
-python create_env.py
-docker compose up --build -d
+if (-not (Test-Path .env)) { python create_env.py }
+docker compose up --build -d --wait
 docker compose ps -a
+Invoke-RestMethod http://127.0.0.1:8000/health
 ~~~
 
 Первую команду выполняйте один раз. Она создаёт игнорируемый Git файл
 `.env` и отказывается перезаписывать его. Можно заполнить копию
 `.env.example` самостоятельно. Используйте разные случайные значения.
 Если порт 8000 занят, укажите другой `API_PORT` в `.env`.
+В этом случае замените порт и в ссылках. Для папки с кириллицей генератор задаёт
+`COMPOSE_PROJECT_NAME=delivery_db`. Если старый файл не содержит имени и Compose
+выдаёт `project name must not be empty`, добавьте эту строку в `.env`.
+Для работы с существующим томом сохраните прежнее имя проекта.
+
+Ожидаются `healthy` у db, `Exited (0)` у одноразового migrate, запущенный api
+и `status = ok` у health. Если API ещё загружается, повторите проверку health.
 
 - [Swagger UI](http://127.0.0.1:8000/docs)
 - [Проверка связи с БД](http://127.0.0.1:8000/health)
@@ -139,6 +155,22 @@ delivery_app, переключите PGPASSWORD на пароль приложе
 Оплата разрешена только после вручения. Повторная отметка сохраняет первое время.
 Если курьер занят, заказ ожидает назначения через POST /sectors/{sector_id}/dispatch.
 
+### Три сценария для защиты
+
+1. **Доставка и оплата.** Выполните цепочку выше. До вручения `pay` возвращает
+   422. После него проверьте `paid_at` и историю через `GET /orders/{order_id}`.
+   У начального товара цена 500, поэтому две единицы дают 1000 рублей.
+2. **Очередь.** Создайте два новых заказа A и B. Вызовите `ready` сначала для A,
+   затем для B. Статус B станет `awaiting_courier`. Передайте в `dispatch`
+   значение `sector_id` из ответа создания B. Пока курьер занят, поле
+   `assigned_order_id` равно `null`. Выполните `pickup` и `deliver` для A.
+   Снова вызовите `dispatch`, проверьте ID заказа B и завершите его доставку.
+   Фонового назначения нет.
+3. **Отмена владельцем.** Создайте заказ и до вызова `ready` отправьте
+   `POST /orders/{order_id}/cancel` с телом `{"customer_id":1}`.
+   Проверьте переход `placed → cancelled` и отказ в оплате (422).
+   Отмена допустима также из `awaiting_courier`.
+
 ### Клиенты, меню и отчёты
 
 В Swagger операции сгруппированы по назначению. Примеры для исходной базы:
@@ -168,15 +200,16 @@ delivery_app, переключите PGPASSWORD на пароль приложе
 
 ~~~powershell
 $env:API_PORT = "18000"
-docker compose -p deliverytest up --build -d
+docker compose -p deliverytest up --build -d --wait
 docker compose -p deliverytest exec api python -m pytest -q -p no:cacheprovider
 docker compose -p deliverytest exec -e API_BASE_URL=http://localhost:8000 api python -m pytest -q -p no:cacheprovider
-docker compose -p deliverytest down
-Remove-Item Env:API_PORT
+docker compose -p deliverytest run --rm migrate python -m pytest tests/check_analytics.py -q -p no:cacheprovider
 ~~~
 
-Первый прогон использует TestClient, второй отправляет запросы в запущенный
-API. Оба работают с настоящим PostgreSQL. Для Allure добавьте к команде
+Первые два прогона выполняют одни и те же 17 проверок. В первом HTTP-операции
+идут через TestClient, во втором через запущенный API. Прямые проверки БД
+в обоих случаях используют psycopg. Третий прогон проверяет четыре отчёта.
+Для Allure добавьте к команде
 pytest `--alluredir=/tmp/allure-results`, до остановки скопируйте результаты
 командой `docker compose -p deliverytest cp api:/tmp/allure-results ./allure-results`
 и запустите `allure serve allure-results` с установленным Allure CLI.
@@ -190,6 +223,27 @@ Get-Content tests/check_rules.sql -Raw -Encoding utf8 | docker compose -p delive
 ~~~
 
 Скрипт завершает транзакцию откатом. Значения последовательностей могут увеличиться.
+
+### Транзакции и конкурентный доступ
+
+Для отдельной демонстрации в работающем `deliverytest` выполните
+
+~~~powershell
+docker compose -p deliverytest exec -T api python -m pytest tests/test_oop_api.py -v -p no:cacheprovider -k "invalid_order_is_atomic or ready_order_rollback or concurrent_assignment_anomaly or transaction_conflict"
+~~~
+
+Ожидаются пять успешных проверок, включая два набора ошибочных позиций.
+В опыте с двумя соединениями A удерживает блокировку курьера, а B пропускает
+строку через `SKIP LOCKED` и ставит заказ в очередь. Отдельный тест вызывает
+конфликт уникальности `23505` на устаревшем снимке. [Порядок действий и результаты](docs/audit.md#transactions).
+
+После проверок остановите тестовый проект. Если до запуска тестов переменная
+`API_PORT` была задана, восстановите её прежнее значение вместо удаления.
+
+~~~powershell
+docker compose -p deliverytest down
+Remove-Item Env:API_PORT
+~~~
 
 ## 6. Данные для демонстрации и измерений
 
@@ -243,6 +297,19 @@ deliverybench на deliverydemo):
 $OutputEncoding = [Text.Encoding]::UTF8
 Get-Content tests/check_data.sql -Raw -Encoding utf8 | docker compose -p deliverybench exec -T db psql -U delivery_owner -d delivery -v ON_ERROR_STOP=1
 ~~~
+
+Три счётчика ошибок должны быть нулевыми. На отдельной базе со 100 000 заказов
+можно повторить исследование. Скрипт временно снимает два индекса миграции
+003, блокирует таблицы и восстанавливает индексы при завершении через ROLLBACK.
+Для замеров записи создаются копии таблиц. Не запускайте на рабочей базе.
+
+~~~powershell
+Get-Content optimization.sql -Raw -Encoding utf8 | docker compose -p deliverybench exec -T db psql -X -U delivery_owner -d delivery -v ON_ERROR_STOP=1
+~~~
+
+В схему вошли `idx_history_order_time` и `idx_orders_active`. Для выборки клиента
+затраты на агрегацию позиций сохранились, а вставка подорожала. Подробности
+приведены в [сравнении чтения и записи](docs/optimization.md#writes).
 
 ### Импорт товаров
 
@@ -318,7 +385,7 @@ docker compose exec db psql -U delivery_owner -d delivery -c "REFRESH MATERIALIZ
 ### Проверка на контрольных данных
 
 ~~~powershell
-docker compose run --rm migrate python -m pytest tests/check_analytics.py -q -p no:cacheprovider
+docker compose -p deliverytest run --rm migrate python -m pytest tests/check_analytics.py -q -p no:cacheprovider
 ~~~
 
 Запускайте в тестовой базе после setup_db.py. Тест добавляет контрольное кафе,
