@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from app.main import app, db
 from app.models.address import Address
 from app.models.customer import Customer
+from app.models.order import Order
 
 
 def attach_json(name: str, data) -> None:
@@ -204,6 +205,108 @@ def test_api_concurrent_ready_no_double_assign(client):
                 assert response.status_code == 200
         else:
             assert client.post(f"/orders/{oid}/cancel", json={"customer_id": 1}).status_code == 200
+
+
+def create_test_order(conn):
+    return Order.create(conn, 1, 1, 1, [{"product_id": 1, "quantity": 1}])
+
+
+def order_state(conn, order):
+    row = conn.execute(
+        """SELECT o.status, o.ready_at, d.courier_id
+           FROM orders o LEFT JOIN delivery_assignments d ON d.order_id = o.id
+           WHERE o.id = %s""", (order.id,),
+    ).fetchone()
+    row["history"] = [entry.new_status for entry in order.get_history(conn)]
+    attach_json(f"Состояние заказа {order.id}", row)
+    return row
+
+
+@allure.feature("Транзакции и ООП-слой")
+@allure.title("Ошибка оплаты до вручения откатывает назначение курьера")
+def test_ready_order_rollback():
+    with db.connection() as conn:
+        order = create_test_order(conn)
+        conn.commit()
+        # Сохраняем заказ отдельно, чтобы откат затронул только готовность и оплату.
+        before = order_state(conn, order)
+        result = order.mark_ready(conn)
+        assigned = order_state(conn, order)
+        assert assigned["courier_id"] == result["courier_id"] is not None
+        assert assigned["ready_at"] is not None
+        assert assigned["history"] == ["placed", "courier_assigned"]
+        with pytest.raises(psycopg.errors.RaiseException, match="Оплатить можно только"):
+            order.pay(conn)
+        conn.rollback()
+
+    with db.connection() as observer:
+        assert order_state(observer, order) == before
+        order.cancel(observer, order.customer_id)
+
+
+@allure.feature("Конкурентный доступ")
+@allure.title("Два заказа претендуют на одного курьера, SKIP LOCKED отправляет второй в очередь")
+def test_concurrent_assignment_anomaly():
+    with db.connection() as a, db.connection() as b:
+        first, second = create_test_order(a), create_test_order(a)
+        a.commit()
+        assert a.info.backend_pid != b.info.backend_pid
+        b.execute("SET LOCAL lock_timeout = '2s'")
+
+        # Моделируем назначения без блокировки в памяти, сохраняя индекс в БД.
+        query = """SELECT courier_id FROM v_courier_workload
+                   WHERE sector_id = %s AND availability = 'Свободен'"""
+        candidates = a.execute(query, (first.sector_id,)).fetchall()
+        assert len(candidates) == 1
+        courier = candidates[0]["courier_id"]
+        assert first.mark_ready(a)["courier_id"] == courier
+        # Пока A удерживает строку, обычный SELECT в B всё ещё видит курьера свободным.
+        other = b.execute(query, (second.sector_id,)).fetchone()
+        assert other["courier_id"] == courier
+        attach_json("Выбор без блокировки", {first.id: courier, second.id: other["courier_id"]})
+        assert second.mark_ready(b)["status"] == "awaiting_courier"
+        b.commit()
+        a.commit()
+
+        assigned = order_state(b, first)
+        waiting = order_state(b, second)
+        assert assigned["status"] == "courier_assigned"
+        assert waiting["status"] == "awaiting_courier"
+        assert assigned["courier_id"] == courier
+        assert assigned["history"] == ["placed", "courier_assigned"]
+        assert waiting["courier_id"] is None
+        assert waiting["history"] == ["placed", "awaiting_courier"]
+        first.pickup(b, courier)
+        first.deliver(b, courier)
+        second.cancel(b, second.customer_id)
+
+
+@allure.feature("Конкурентный доступ")
+@allure.title("Уникальный индекс отклоняет повторное назначение по устаревшему снимку")
+def test_transaction_conflict():
+    with db.connection() as a, db.connection() as b:
+        first, second = create_test_order(a), create_test_order(a)
+        a.commit()
+        # B запоминает состояние до назначения. После COMMIT в A блокировка уже снята,
+        # но B в REPEATABLE READ ещё не видит запись о занятости курьера.
+        b.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        before = order_state(b, second)
+        courier = first.mark_ready(a)["courier_id"]
+        assert courier is not None
+        a.commit()
+
+        with pytest.raises(psycopg.errors.UniqueViolation) as error:
+            second.mark_ready(b)
+        b.rollback()
+        assert error.value.sqlstate == "23505"
+        assert error.value.diag.constraint_name == "uq_active_courier_delivery"
+        attach_json("Конфликт назначения", {"SQLSTATE": error.value.sqlstate,
+                                           "index": error.value.diag.constraint_name})
+        assert order_state(b, second) == before
+        assert order_state(b, first)["courier_id"] == courier
+        first.pickup(b, courier)
+        first.deliver(b, courier)
+        second.cancel(b, second.customer_id)
 
 
 @pytest.mark.parametrize("items", [
