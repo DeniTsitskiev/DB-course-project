@@ -70,11 +70,17 @@ class Product(BaseEntity):
             self.id = cur.fetchone()["id"]
         return self.id
 
-    def update_price(self, conn: psycopg.Connection, new_price: Decimal) -> None:
-        """Обновляет текущую цену товара в меню."""
-        with conn.cursor() as cur:
-            cur.execute(
-                "UPDATE products SET current_price = %s WHERE id = %s",
-                (new_price, self.id),
-            )
-        self.current_price = new_price
+    def update_price(self, conn: psycopg.Connection, new_price: Decimal) -> bool:
+        """Меняет цену, если товар ещё в меню."""
+        result = conn.execute(
+            "UPDATE products SET current_price = %s WHERE id = %s AND archived_at IS NULL",
+            (new_price, self.id),
+        )
+        if result.rowcount:
+            self.current_price = new_price
+            return True
+        return False
+
+    def archive(self, conn: psycopg.Connection):
+        """Убирает товар из меню, сохраняя позиции прошлых заказов."""
+        conn.execute("UPDATE products SET archived_at = now() WHERE id = %s", (self.id,))

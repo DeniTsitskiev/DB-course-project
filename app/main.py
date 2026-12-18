@@ -1,6 +1,11 @@
+from decimal import Decimal
+from pathlib import Path
+import re
+from typing import Annotated, Literal
+
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 import psycopg
 from psycopg import errors as pg_errors
 
@@ -9,7 +14,7 @@ from app.models.address import Address
 from app.models.courier import Courier
 from app.models.customer import Customer
 from app.models.delivery import DeliveryAssignment
-from app.models.establishment import Establishment
+from app.models.establishment import Establishment, Product
 from app.models.order import Order
 from app.models.sector import Sector
 
@@ -22,11 +27,39 @@ def get_conn():
         yield conn
 
 
+Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+Price = Annotated[Decimal, Field(ge=0, max_digits=12, decimal_places=2)]
+OrderStatus = Literal["placed", "awaiting_courier", "courier_assigned",
+                      "out_for_delivery", "delivered", "cancelled"]
+
+
 class CustomerIn(BaseModel):
-    first_name: str
-    last_name: str
-    phone: str
-    email: str | None = None
+    first_name: Text
+    last_name: Text
+    phone: Text
+    email: Text | None = None
+
+
+class CustomerPatch(BaseModel, extra="forbid"):
+    first_name: Text | None = None
+    last_name: Text | None = None
+    phone: Text | None = None
+    email: Text | None = None
+
+
+class EstablishmentIn(BaseModel):
+    name: Text
+    phone: Text
+    address_id: int = Field(gt=0)
+
+
+class PriceIn(BaseModel):
+    current_price: Price
+
+
+class ProductIn(PriceIn):
+    name: Text
+    description: str | None = None
 
 
 class AddressIn(BaseModel):
@@ -88,7 +121,7 @@ def root():
     return RedirectResponse(url="/docs")
 
 
-@app.get("/health")
+@app.get("/health", tags=["Система"])
 def health():
     """Проверяет подключение API к базе данных."""
     with db.connection() as conn:
@@ -96,7 +129,7 @@ def health():
     return {"status": "ok"}
 
 
-@app.post("/customers", status_code=201)
+@app.post("/customers", status_code=201, tags=["Клиенты и адреса"])
 def create_customer(payload: CustomerIn, conn: psycopg.Connection = Depends(get_conn)):
     """Регистрирует клиента и возвращает его данные."""
     customer = Customer(id=None, **payload.model_dump())
@@ -105,13 +138,43 @@ def create_customer(payload: CustomerIn, conn: psycopg.Connection = Depends(get_
     return customer
 
 
-@app.post("/customers/{customer_id}/addresses", status_code=201)
+@app.get("/customers", tags=["Клиенты и адреса"])
+def list_customers(limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0),
+                   conn: psycopg.Connection = Depends(get_conn)):
+    """Возвращает страницу клиентов без архивных записей."""
+    return Customer.active_page(conn, limit, offset)
+
+
+@app.patch("/customers/{customer_id}", tags=["Клиенты и адреса"])
+def update_customer(customer_id: int, payload: CustomerPatch, conn=Depends(get_conn)):
+    """Обновляет указанные поля клиента. Чтобы убрать почту, передайте email со значением null."""
+    changes = payload.model_dump(exclude_unset=True)
+    if not changes or any(v is None and k != "email" for k, v in changes.items()):
+        raise HTTPException(422, "Укажите данные для изменения. Очистить можно только email")
+    customer = Customer.update(conn, customer_id, changes)
+    if not customer:
+        raise HTTPException(404, "Клиент не найден")
+    conn.commit()
+    return customer
+
+
+@app.delete("/customers/{customer_id}", status_code=204, tags=["Клиенты и адреса"])
+def archive_customer(customer_id: int, conn=Depends(get_conn)):
+    """Архивирует клиента с сохранением заказов."""
+    customer = Customer.get_by_id(conn, customer_id)
+    if not customer or customer.archived_at:
+        raise HTTPException(404, "Клиент не найден")
+    customer.archive(conn)
+    conn.commit()
+
+
+@app.post("/customers/{customer_id}/addresses", status_code=201, tags=["Клиенты и адреса"])
 def add_customer_address(
     customer_id: int, payload: AddressIn, conn: psycopg.Connection = Depends(get_conn)
 ):
     """Создаёт адрес и сохраняет его в списке адресов клиента."""
     customer = Customer.get_by_id(conn, customer_id)
-    if not customer:
+    if not customer or customer.archived_at:
         raise HTTPException(status_code=404, detail="Клиент не найден")
     address = Address(
         id=None, address_text=payload.address_text, x_m=payload.x_m, y_m=payload.y_m
@@ -121,16 +184,25 @@ def add_customer_address(
     return {"id": address.id, "customer_id": customer_id, "label": payload.label}
 
 
-@app.get("/customers/{customer_id}/addresses")
+@app.get("/customers/{customer_id}/addresses", tags=["Клиенты и адреса"])
 def list_customer_addresses(customer_id: int, conn: psycopg.Connection = Depends(get_conn)):
     """Возвращает сохранённые адреса клиента."""
     customer = Customer.get_by_id(conn, customer_id)
-    if not customer:
+    if not customer or customer.archived_at:
         raise HTTPException(status_code=404, detail="Клиент не найден")
     return customer.get_saved_addresses(conn)
 
 
-@app.get("/establishments")
+@app.post("/establishments", status_code=201, tags=["Заведения и меню"])
+def create_establishment(payload: EstablishmentIn, conn=Depends(get_conn)):
+    """Создаёт заведение по идентификатору существующего адреса."""
+    shop = Establishment(id=None, **payload.model_dump())
+    shop.save(conn)
+    conn.commit()
+    return shop
+
+
+@app.get("/establishments", tags=["Заведения и меню"])
 def list_establishments(
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
@@ -140,16 +212,54 @@ def list_establishments(
     return Establishment.list_all(conn, limit=limit, offset=offset)
 
 
-@app.get("/establishments/{establishment_id}/menu")
+@app.get("/establishments/{establishment_id}/menu", tags=["Заведения и меню"])
 def get_menu(establishment_id: int, conn: psycopg.Connection = Depends(get_conn)):
     """Показывает меню выбранного заведения."""
     est = Establishment.get_by_id(conn, establishment_id)
-    if not est:
+    if not est or est.archived_at:
         raise HTTPException(status_code=404, detail="Заведение не найдено")
     return est.get_menu(conn)
 
 
-@app.patch("/couriers/{courier_id}/availability")
+@app.post("/establishments/{establishment_id}/menu", status_code=201, tags=["Заведения и меню"])
+def add_product(establishment_id: int, payload: ProductIn, conn=Depends(get_conn)):
+    """Добавляет товар в меню действующего заведения."""
+    shop = Establishment.get_by_id(conn, establishment_id)
+    if not shop or shop.archived_at:
+        raise HTTPException(404, "Заведение не найдено")
+    product = Product(id=None, establishment_id=establishment_id, **payload.model_dump())
+    product.save(conn)
+    conn.commit()
+    return product
+
+
+@app.patch("/products/{product_id}", tags=["Заведения и меню"])
+def update_price(product_id: int, payload: PriceIn, conn=Depends(get_conn)):
+    """Меняет цену в меню. В оформленных заказах цена сохраняется."""
+    product = Product.get_by_id(conn, product_id)
+    if not product or not product.update_price(conn, payload.current_price):
+        raise HTTPException(404, "Товар не найден")
+    conn.commit()
+    return product
+
+
+@app.delete("/products/{product_id}", status_code=204, tags=["Заведения и меню"])
+def archive_product(product_id: int, conn=Depends(get_conn)):
+    """Убирает товар из меню."""
+    product = Product.get_by_id(conn, product_id)
+    if not product or product.archived_at:
+        raise HTTPException(404, "Товар не найден")
+    product.archive(conn)
+    conn.commit()
+
+
+@app.get("/couriers", tags=["Курьеры и секторы"])
+def list_couriers(conn=Depends(get_conn)):
+    """Показывает смену, транспорт и текущую занятость курьеров."""
+    return Courier.workload(conn)
+
+
+@app.patch("/couriers/{courier_id}/availability", tags=["Курьеры и секторы"])
 def update_courier(
     courier_id: int,
     payload: CourierAvailabilityIn,
@@ -166,7 +276,7 @@ def update_courier(
     return courier
 
 
-@app.post("/sectors/{sector_id}/dispatch")
+@app.post("/sectors/{sector_id}/dispatch", tags=["Курьеры и секторы"])
 def dispatch_sector(sector_id: int, conn: psycopg.Connection = Depends(get_conn)):
     """Пытается назначить курьера следующему заказу из очереди сектора."""
     sector = Sector.get_by_id(conn, sector_id)
@@ -177,7 +287,7 @@ def dispatch_sector(sector_id: int, conn: psycopg.Connection = Depends(get_conn)
     return {"sector_id": sector_id, "assigned_order_id": order_id}
 
 
-@app.post("/orders", status_code=201)
+@app.post("/orders", status_code=201, tags=["Заказы"])
 def create_order(payload: OrderIn, conn: psycopg.Connection = Depends(get_conn)):
     """Оформляет заказ и фиксирует цены товаров на момент покупки."""
     order = Order.create(
@@ -192,7 +302,20 @@ def create_order(payload: OrderIn, conn: psycopg.Connection = Depends(get_conn))
     return order
 
 
-@app.get("/orders/{order_id}")
+@app.get("/orders", tags=["Заказы"])
+def list_orders(
+    status: OrderStatus | None = None,
+    customer_id: int | None = Query(None, gt=0),
+    sort: Literal["asc", "desc"] = "desc",
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    conn=Depends(get_conn),
+):
+    """Фильтрует заказы по статусу и клиенту, сортирует по дате оформления."""
+    return Order.page(conn, status, customer_id, sort, limit, offset)
+
+
+@app.get("/orders/{order_id}", tags=["Заказы"])
 def get_order(order_id: int, conn: psycopg.Connection = Depends(get_conn)):
     """Возвращает заказ, его позиции, историю статусов и назначение курьера."""
     order = Order.get_by_id(conn, order_id)
@@ -207,7 +330,7 @@ def get_order(order_id: int, conn: psycopg.Connection = Depends(get_conn)):
     }
 
 
-@app.post("/orders/{order_id}/ready")
+@app.post("/orders/{order_id}/ready", tags=["Заказы"])
 def mark_ready(order_id: int, conn: psycopg.Connection = Depends(get_conn)):
     """Отмечает готовность заказа и ищет курьера. Если свободных нет, заказ ждёт в очереди."""
     order = Order.get_by_id(conn, order_id)
@@ -218,7 +341,7 @@ def mark_ready(order_id: int, conn: psycopg.Connection = Depends(get_conn)):
     return res
 
 
-@app.post("/orders/{order_id}/pickup")
+@app.post("/orders/{order_id}/pickup", tags=["Заказы"])
 def pickup_order(
     order_id: int, payload: CourierActionIn, conn: psycopg.Connection = Depends(get_conn)
 ):
@@ -231,7 +354,7 @@ def pickup_order(
     return res
 
 
-@app.post("/orders/{order_id}/deliver")
+@app.post("/orders/{order_id}/deliver", tags=["Заказы"])
 def deliver_order(
     order_id: int, payload: CourierActionIn, conn: psycopg.Connection = Depends(get_conn)
 ):
@@ -244,7 +367,7 @@ def deliver_order(
     return res
 
 
-@app.post("/orders/{order_id}/pay")
+@app.post("/orders/{order_id}/pay", tags=["Заказы"])
 def pay_order(order_id: int, conn: psycopg.Connection = Depends(get_conn)):
     """Отмечает оплату после вручения заказа. Повторный вызов сохраняет время первой оплаты."""
     order = Order.get_by_id(conn, order_id)
@@ -255,7 +378,7 @@ def pay_order(order_id: int, conn: psycopg.Connection = Depends(get_conn)):
     return res
 
 
-@app.post("/orders/{order_id}/cancel")
+@app.post("/orders/{order_id}/cancel", tags=["Заказы"])
 def cancel_order(
     order_id: int, payload: CancelIn, conn: psycopg.Connection = Depends(get_conn)
 ):
@@ -266,3 +389,26 @@ def cancel_order(
     res = order.cancel(conn, payload.customer_id)
     conn.commit()
     return res
+
+
+# Номера запросов совпадают с заголовками в analytics.sql.
+analytics = (Path(__file__).resolve().parents[1] / "analytics.sql").read_text(encoding="utf-8")
+reports = re.split(r"^-- \d+\. .*\n", analytics, flags=re.MULTILINE)
+
+
+@app.get("/reports/daily-sales", tags=["Отчёты"])
+def daily_sales(conn=Depends(get_conn)):
+    """Показывает динамику выручки на момент обновления mv_daily_sales."""
+    return conn.execute(reports[8]).fetchall()
+
+
+@app.get("/reports/courier-efficiency", tags=["Отчёты"])
+def courier_efficiency(conn=Depends(get_conn)):
+    """Сравнивает скорость работы курьеров внутри каждого сектора."""
+    return conn.execute(reports[9]).fetchall()
+
+
+@app.get("/reports/sector-workload", tags=["Отчёты"])
+def sector_workload(conn=Depends(get_conn)):
+    """Показывает нагрузку, отмены и среднее ожидание курьера по секторам."""
+    return conn.execute(reports[10]).fetchall()

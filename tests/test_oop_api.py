@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from uuid import uuid4
 import json
 import os
 import allure
@@ -221,3 +222,75 @@ def test_invalid_order_is_atomic(items):
             with conn.transaction():
                 conn.execute("SELECT create_order(1, 1, 1, %s::jsonb)", (json.dumps(items),))
         assert conn.execute(counts).fetchone() == before
+
+
+@allure.feature("Клиенты")
+def test_customer_crud(client):
+    data = {"first_name": "Анна", "last_name": "Орлова", "phone": str(uuid4())}
+    response = client.post("/customers", json=data)
+    assert response.status_code == 201
+    cid = response.json()["id"]
+    path = f"/customers/{cid}"
+    assert client.patch(path, json={"phone": None}).status_code == 422
+    updated = client.patch(path, json={"first_name": "Елена"}).json()
+    assert updated["first_name"] == "Елена" and updated["phone"] == data["phone"]
+    assert any(c["id"] == cid for c in client.get("/customers").json())
+    assert client.delete(path).status_code == 204
+    assert all(c["id"] != cid for c in client.get("/customers").json())
+    assert client.patch(path, json={"first_name": "Анна"}).status_code == 404
+
+
+@allure.feature("Меню и заказы")
+def test_menu_and_order_history(client):
+    shop = client.post("/establishments", json={
+        "address_id": 1, "name": "Тестовое кафе", "phone": str(uuid4())
+    })
+    assert shop.status_code == 201
+    sid = shop.json()["id"]
+    menu = f"/establishments/{sid}/menu"
+    assert client.post(menu, json={"name": "Чай", "current_price": -1}).status_code == 422
+    product = client.post(menu, json={"name": "Чай", "current_price": 100})
+    assert product.status_code == 201
+    pid = product.json()["id"]
+    path = f"/products/{pid}"
+    order = {"customer_id": 1, "establishment_id": sid, "delivery_address_id": 1,
+             "items": [{"product_id": pid, "quantity": 2}]}
+    oid = client.post("/orders", json=order).json()["id"]
+    assert client.patch(path, json={"current_price": 150}).status_code == 200
+    assert float(client.get(menu).json()[0]["current_price"]) == 150
+    assert client.delete(path).status_code == 204
+    assert client.get(menu).json() == []
+    assert client.patch(path, json={"current_price": 50}).status_code == 404
+    assert client.post("/orders", json=order).status_code == 422
+    assert float(client.get(f"/orders/{oid}").json()["items"][0]["unit_price"]) == 100
+    assert client.post(f"/orders/{oid}/cancel", json={"customer_id": 1}).status_code == 200
+
+
+@allure.feature("Фильтры и отчёты")
+def test_order_filters(client):
+    order = {"customer_id": 1, "establishment_id": 1, "delivery_address_id": 1,
+             "items": [{"product_id": 1, "quantity": 1}]}
+    ids = [client.post("/orders", json=order).json()["id"] for _ in range(2)]
+    for oid in ids:
+        assert client.post(f"/orders/{oid}/cancel", json={"customer_id": 1}).status_code == 200
+    url = "/orders?status=cancelled&customer_id=1&limit=1&sort=desc"
+    for offset, oid in enumerate(reversed(ids)):
+        page = client.get(f"{url}&offset={offset}").json()
+        assert [r["order_id"] for r in page] == [oid]
+    assert client.get("/orders?sort=asc").status_code == 200
+    assert client.get("/orders?customer_id=999999").json() == []
+    assert client.get("/orders?sort=invalid").status_code == 422
+    assert client.get("/orders?status=invalid").status_code == 422
+
+
+@pytest.mark.parametrize("path,key", [
+    ("/couriers", "availability"),
+    ("/reports/daily-sales", "revenue"),
+    ("/reports/courier-efficiency", "on_time_pct"),
+    ("/reports/sector-workload", "orders_per_courier"),
+])
+def test_lists_and_reports(client, path, key):
+    response = client.get(path)
+    assert response.status_code == 200
+    assert isinstance(response.json(), list)
+    assert all(key in row for row in response.json())

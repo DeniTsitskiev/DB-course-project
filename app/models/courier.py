@@ -63,3 +63,7 @@ class Courier(BaseEntity):
                 (vehicle_id, self.id),
             )
         self.vehicle_id = vehicle_id
+
+    @staticmethod
+    def workload(conn):
+        return conn.execute("SELECT * FROM v_courier_workload ORDER BY courier_id").fetchall()

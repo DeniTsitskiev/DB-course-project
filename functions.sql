@@ -237,8 +237,8 @@ REVOKE INSERT, UPDATE ON customers, addresses, customer_addresses, establishment
     products, vehicles, couriers FROM delivery_app;
 GRANT INSERT ON customers, addresses, customer_addresses, establishments,
     products, vehicles, couriers TO delivery_app;
-GRANT UPDATE (archived_at) ON customers TO delivery_app;
+GRANT UPDATE (first_name, last_name, phone, email, archived_at) ON customers TO delivery_app;
 GRANT UPDATE (label) ON customer_addresses TO delivery_app;
-GRANT UPDATE (current_price) ON products TO delivery_app;
+GRANT UPDATE (current_price, archived_at) ON products TO delivery_app;
 GRANT UPDATE (on_shift, location_x_m, location_y_m, location_recorded_at, vehicle_id)
     ON couriers TO delivery_app;
