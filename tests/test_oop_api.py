@@ -119,7 +119,7 @@ def test_api_full_order_lifecycle(client):
         detail = client.get(f"/orders/{order_id}").json()
         attach_json("Состояние БД: после mark_order_ready", detail)
         assert len(detail["items"]) == 1
-        assert len(detail["history"]) >= 2
+        assert len(detail["history"]) == 2
 
     assignment = detail["assignment"]
     assert assignment is not None
@@ -145,6 +145,7 @@ def test_api_full_order_lifecycle(client):
         final_state = client.get(f"/orders/{order_id}").json()
         attach_json("Состояние БД: финальное (после pay)", final_state)
         assert final_state["order"]["paid_at"] is not None
+        assert len(final_state["history"]) == 4
 
 
 @allure.feature("Конкурентный доступ")

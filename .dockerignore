@@ -5,3 +5,8 @@
 !requirements.txt
 !alembic.ini
 **/__pycache__/
+!setup_db.py
+!functions.sql
+!triggers.sql
+!scripts/
+!data/products.csv

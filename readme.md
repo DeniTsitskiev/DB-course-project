@@ -22,8 +22,11 @@
 ├── tests/
 │   └── test_oop_api.py        # pytest-тесты бизнес-логики с отчётами Allure
 ├── schema.sql                 # SQL-схема (таблицы, сетка 4x4, демо-данные)
+├── functions.sql              # Операции с заказами и права приложения
+├── setup_db.py                # Запуск миграций и загрузка SQL
+├── triggers.sql               # История статусов, проверка товаров и аудит
 ├── init.sql                   # Роли и создание базовой схемы
-├── migrations/                # Alembic и SQL-функции
+├── migrations/                # Две миграции Alembic
 ├── compose.yaml               # PostgreSQL 17, миграции и FastAPI
 └── readme.md
 ```
@@ -51,9 +54,10 @@ docker compose ps -a
 
 PostgreSQL хранит данные в томе pgdata. Порт БД доступен внутри сети Compose.
 При первом старте init.sql создаёт роли и выполняет schema.sql от имени
-delivery_owner. После готовности PostgreSQL сервис migrate выполняет
-`alembic upgrade head`. Код завершения 0 у migrate означает успех.
-API запускается под delivery_app после успешной миграции.
+delivery_owner. Затем сервис migrate запускает setup_db.py. Сначала Alembic
+добавляет недостающие столбцы, затем functions.sql и triggers.sql выполняются
+в одной транзакции. После успешного завершения migrate запускается API
+под ролью delivery_app.
 
 ~~~powershell
 docker compose logs db migrate api
@@ -66,17 +70,22 @@ docker compose down
 
 ## 3. Миграции
 
+После изменения функций или триггеров выполните `docker compose up --build -d`.
+Сервис migrate повторно загрузит SQL даже на базе версии 002. Существующие
+заказы, история статусов и записи аудита сохранятся.
+
 Базовая схема содержит таблицы и демоданные без двух новых полей.
 Диаграммы описывают состояние после обеих миграций.
 
 | Версия | Изменение |
 |---|---|
-| 001_delivery_comment | Добавляет необязательный комментарий к заказу и устанавливает функции |
-| 002_active_sector | Добавляет флаг активности сектора и проверку при создании заказа |
+| 001_delivery_comment | Добавляет необязательный комментарий к заказу |
+| 002_active_sector | Добавляет флаг активности сектора |
 
 Существующие секторы по умолчанию активны. Если поле уже есть, значения
 сохраняются. Отключение сектора запрещает новые заказы, текущие можно завершать.
 Откат версий удаляет соответствующие столбцы вместе с их содержимым.
+Перед запуском API после отката снова выполните setup_db.py.
 
 Для демонстрации по шагам на новом отдельном томе выполните в PowerShell:
 
@@ -84,7 +93,7 @@ docker compose down
 docker compose -p deliverydemo up -d --wait db
 docker compose -p deliverydemo build migrate
 docker compose -p deliverydemo run --rm migrate alembic upgrade 001_delivery_comment
-docker compose -p deliverydemo run --rm migrate alembic upgrade head
+docker compose -p deliverydemo run --rm migrate
 docker compose -p deliverydemo run --rm migrate alembic current
 docker compose -p deliverydemo down
 ~~~
@@ -99,7 +108,7 @@ docker compose -p deliverydemo down
 
 ~~~powershell
 python -m pip install -r requirements.txt
-python -m alembic upgrade head
+python setup_db.py
 python -m alembic current
 ~~~
 
@@ -156,3 +165,72 @@ Get-Content tests/check_rules.sql -Raw -Encoding utf8 | docker compose -p delive
 ~~~
 
 Скрипт завершает транзакцию откатом. Значения последовательностей могут увеличиться.
+
+## 6. Данные для демонстрации и измерений
+
+Выполняйте команды из корня проекта. Для каждого набора используйте отдельный
+проект Compose. Сервис migrate подключается как владелец базы. Публиковать
+порт PostgreSQL и запускать API для загрузки не требуется.
+
+### Учебный набор
+
+~~~powershell
+docker compose -p deliverydemo build migrate
+docker compose -p deliverydemo run --rm migrate
+docker compose -p deliverydemo run --rm migrate python scripts/generate_data.py --orders 1000
+docker compose -p deliverydemo up --build -d
+~~~
+
+Последняя команда запускает API на заполненной базе. Если порт занят,
+выберите свободный через API_PORT. Исходные демозаписи остаются в базе.
+Тесты жизненного цикла с одним курьером запускайте отдельно по разделу 5.
+
+### Набор для измерений
+
+~~~powershell
+docker compose -p deliverybench build migrate
+docker compose -p deliverybench run --rm migrate
+docker compose -p deliverybench run --rm migrate python scripts/generate_data.py --orders 100000
+docker compose -p deliverybench exec db psql -U delivery_owner -d delivery -c "ANALYZE"
+~~~
+
+Генератор рассчитан на свежую базу с 16 активными секторами. При наличии
+заказов он остановится без очистки данных. Для повторения используйте новое
+имя проекта. Параметр `--orders` задаёт количество заказов, минимум 4.
+Для воспроизведения используйте одинаковые параметры и чистые базы.
+По умолчанию `--seed 42`, дата среза 1 декабря 2026 года, 19:30 МСК.
+Время фактической загрузки в аудите и исходных демозаписях будет отличаться.
+
+История за 180 дней включает отмены, ожидание, завершённые доставки и
+старые цены. Четыре заказа показывают текущие этапы доставки. На время
+загрузки скрипт блокирует таблицу заказов и отключает только триггер
+истории, чтобы записать даты переходов вручную. Вся загрузка выполняется
+в одной транзакции. После завершения триггер снова активен.
+
+Проверка связей, статусов и дат для большого набора (для малого замените
+deliverybench на deliverydemo):
+
+~~~powershell
+$OutputEncoding = [Text.Encoding]::UTF8
+Get-Content tests/check_data.sql -Raw -Encoding utf8 | docker compose -p deliverybench exec -T db psql -U delivery_owner -d delivery -v ON_ERROR_STOP=1
+~~~
+
+### Импорт товаров
+
+~~~powershell
+docker compose -p deliverydemo run --rm migrate python scripts/import_products.py
+~~~
+
+Файл data/products.csv в кодировке UTF-8 содержит две корректные строки
+и пять примеров ошибок. При первом импорте в исходное меню добавятся
+Пепперони и Капучино. Повторный запуск пропустит их как дубликаты.
+Ключ сравнения — заведение и название без учёта регистра и пробелов по краям.
+Цена должна быть неотрицательной, максимум две цифры после разделителя.
+Записи с ошибками пропускаются с указанием номера строки. Ошибка чтения
+файла, заголовка или БД отменяет весь импорт.
+
+Чтобы загрузить собственный файл с тем же заголовком без пересборки образа:
+
+~~~powershell
+docker compose -p deliverydemo run --rm -v "${PWD}/data:/csv:ro" migrate python scripts/import_products.py /csv/menu.csv
+~~~

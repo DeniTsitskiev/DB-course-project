@@ -84,11 +84,13 @@ def handle_db_down(_: Request, __: Exception):
 
 @app.get("/", include_in_schema=False)
 def root():
+    """Перенаправляет на страницу Swagger UI."""
     return RedirectResponse(url="/docs")
 
 
 @app.get("/health")
 def health():
+    """Проверяет подключение API к базе данных."""
     with db.connection() as conn:
         conn.execute("SELECT 1")
     return {"status": "ok"}
@@ -96,6 +98,7 @@ def health():
 
 @app.post("/customers", status_code=201)
 def create_customer(payload: CustomerIn, conn: psycopg.Connection = Depends(get_conn)):
+    """Регистрирует клиента и возвращает его данные."""
     customer = Customer(id=None, **payload.model_dump())
     customer.save(conn)
     conn.commit()
@@ -106,6 +109,7 @@ def create_customer(payload: CustomerIn, conn: psycopg.Connection = Depends(get_
 def add_customer_address(
     customer_id: int, payload: AddressIn, conn: psycopg.Connection = Depends(get_conn)
 ):
+    """Создаёт адрес и сохраняет его в списке адресов клиента."""
     customer = Customer.get_by_id(conn, customer_id)
     if not customer:
         raise HTTPException(status_code=404, detail="Клиент не найден")
@@ -119,6 +123,7 @@ def add_customer_address(
 
 @app.get("/customers/{customer_id}/addresses")
 def list_customer_addresses(customer_id: int, conn: psycopg.Connection = Depends(get_conn)):
+    """Возвращает сохранённые адреса клиента."""
     customer = Customer.get_by_id(conn, customer_id)
     if not customer:
         raise HTTPException(status_code=404, detail="Клиент не найден")
@@ -131,11 +136,13 @@ def list_establishments(
     offset: int = Query(0, ge=0),
     conn: psycopg.Connection = Depends(get_conn),
 ):
+    """Возвращает страницу списка заведений с учётом limit и offset."""
     return Establishment.list_all(conn, limit=limit, offset=offset)
 
 
 @app.get("/establishments/{establishment_id}/menu")
 def get_menu(establishment_id: int, conn: psycopg.Connection = Depends(get_conn)):
+    """Показывает меню выбранного заведения."""
     est = Establishment.get_by_id(conn, establishment_id)
     if not est:
         raise HTTPException(status_code=404, detail="Заведение не найдено")
@@ -148,6 +155,7 @@ def update_courier(
     payload: CourierAvailabilityIn,
     conn: psycopg.Connection = Depends(get_conn),
 ):
+    """Обновляет статус смены курьера и его координаты, если они переданы."""
     courier = Courier.get_by_id(conn, courier_id)
     if not courier:
         raise HTTPException(status_code=404, detail="Курьер не найден")
@@ -160,6 +168,7 @@ def update_courier(
 
 @app.post("/sectors/{sector_id}/dispatch")
 def dispatch_sector(sector_id: int, conn: psycopg.Connection = Depends(get_conn)):
+    """Пытается назначить курьера следующему заказу из очереди сектора."""
     sector = Sector.get_by_id(conn, sector_id)
     if not sector:
         raise HTTPException(status_code=404, detail="Сектор не найден")
@@ -170,6 +179,7 @@ def dispatch_sector(sector_id: int, conn: psycopg.Connection = Depends(get_conn)
 
 @app.post("/orders", status_code=201)
 def create_order(payload: OrderIn, conn: psycopg.Connection = Depends(get_conn)):
+    """Оформляет заказ и фиксирует цены товаров на момент покупки."""
     order = Order.create(
         conn,
         customer_id=payload.customer_id,
@@ -184,6 +194,7 @@ def create_order(payload: OrderIn, conn: psycopg.Connection = Depends(get_conn))
 
 @app.get("/orders/{order_id}")
 def get_order(order_id: int, conn: psycopg.Connection = Depends(get_conn)):
+    """Возвращает заказ, его позиции, историю статусов и назначение курьера."""
     order = Order.get_by_id(conn, order_id)
     if not order:
         raise HTTPException(status_code=404, detail="Заказ не найден")
@@ -198,6 +209,7 @@ def get_order(order_id: int, conn: psycopg.Connection = Depends(get_conn)):
 
 @app.post("/orders/{order_id}/ready")
 def mark_ready(order_id: int, conn: psycopg.Connection = Depends(get_conn)):
+    """Отмечает готовность заказа и ищет курьера. Если свободных нет, заказ ждёт в очереди."""
     order = Order.get_by_id(conn, order_id)
     if not order:
         raise HTTPException(status_code=404, detail="Заказ не найден")
@@ -210,6 +222,7 @@ def mark_ready(order_id: int, conn: psycopg.Connection = Depends(get_conn)):
 def pickup_order(
     order_id: int, payload: CourierActionIn, conn: psycopg.Connection = Depends(get_conn)
 ):
+    """Подтверждает, что назначенный курьер забрал заказ из заведения."""
     order = Order.get_by_id(conn, order_id)
     if not order:
         raise HTTPException(status_code=404, detail="Заказ не найден")
@@ -222,6 +235,7 @@ def pickup_order(
 def deliver_order(
     order_id: int, payload: CourierActionIn, conn: psycopg.Connection = Depends(get_conn)
 ):
+    """Подтверждает вручение заказа клиенту."""
     order = Order.get_by_id(conn, order_id)
     if not order:
         raise HTTPException(status_code=404, detail="Заказ не найден")
@@ -232,6 +246,7 @@ def deliver_order(
 
 @app.post("/orders/{order_id}/pay")
 def pay_order(order_id: int, conn: psycopg.Connection = Depends(get_conn)):
+    """Отмечает оплату после вручения заказа. Повторный вызов сохраняет время первой оплаты."""
     order = Order.get_by_id(conn, order_id)
     if not order:
         raise HTTPException(status_code=404, detail="Заказ не найден")
@@ -244,6 +259,7 @@ def pay_order(order_id: int, conn: psycopg.Connection = Depends(get_conn)):
 def cancel_order(
     order_id: int, payload: CancelIn, conn: psycopg.Connection = Depends(get_conn)
 ):
+    """Отменяет заказ по запросу его владельца до назначения курьера."""
     order = Order.get_by_id(conn, order_id)
     if not order:
         raise HTTPException(status_code=404, detail="Заказ не найден")

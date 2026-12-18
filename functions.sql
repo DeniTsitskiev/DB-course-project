@@ -1,3 +1,4 @@
+-- Выбирает первый доступный заказ из очереди сектора и ищет ближайшего свободного курьера.
 CREATE OR REPLACE FUNCTION dispatch_next_order(p_sector_id bigint)
 RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, pg_temp AS $$
@@ -40,11 +41,10 @@ BEGIN
     INSERT INTO delivery_assignments (order_id, courier_id)
     VALUES (v_order.id, v_courier_id);
     UPDATE orders SET status = 'courier_assigned' WHERE id = v_order.id;
-    INSERT INTO order_status_history (order_id, previous_status, new_status)
-    VALUES (v_order.id, 'awaiting_courier', 'courier_assigned');
     RETURN v_order.id;
 END $$;
 
+-- Проверяет адрес, сектор и заведение, создаёт заказ и сохраняет позиции по текущим ценам.
 CREATE OR REPLACE FUNCTION create_order(
     p_customer_id bigint, p_delivery_address_id bigint,
     p_establishment_id bigint, p_items jsonb
@@ -80,7 +80,7 @@ BEGIN
     SELECT id INTO v_sector_id FROM sectors
     WHERE grid_column = floor(v_x / 1500.0)::int
       AND grid_row = floor(v_y / 1500.0)::int
-      {sector_filter}
+      AND is_active
     FOR SHARE;
     IF NOT FOUND THEN
         RAISE EXCEPTION 'Сектор доставки неактивен или не найден';
@@ -101,18 +101,18 @@ BEGIN
     FOR v_item IN SELECT * FROM jsonb_array_elements(p_items) LOOP
         SELECT current_price INTO v_price FROM products
         WHERE id = (v_item->>'product_id')::bigint
-          AND establishment_id = p_establishment_id AND archived_at IS NULL FOR SHARE;
+          AND archived_at IS NULL FOR SHARE;
         IF NOT FOUND THEN
-            RAISE EXCEPTION 'Товар не найден в меню заведения';
+            RAISE EXCEPTION 'Товар недоступен';
         END IF;
         INSERT INTO order_items (order_id, product_id, quantity, unit_price)
         VALUES (v_order_id, (v_item->>'product_id')::bigint,
                 (v_item->>'quantity')::int, v_price);
     END LOOP;
-    INSERT INTO order_status_history (order_id, new_status) VALUES (v_order_id, 'placed');
     RETURN v_order_id;
 END $$;
 
+-- Назначает ближайшего свободного курьера или переводит готовый заказ в очередь ожидания.
 CREATE OR REPLACE FUNCTION mark_order_ready(p_order_id bigint)
 RETURNS TABLE(order_id bigint, status order_status, courier_id bigint)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
@@ -144,11 +144,10 @@ BEGIN
         v_status := 'awaiting_courier';
     END IF;
     UPDATE orders SET status = v_status, ready_at = now() WHERE id = p_order_id;
-    INSERT INTO order_status_history (order_id, previous_status, new_status)
-    VALUES (p_order_id, 'placed', v_status);
     RETURN QUERY SELECT p_order_id, v_status, v_courier_id;
 END $$;
 
+-- Проверяет назначение курьера и порядок действий при заборе и вручении заказа.
 CREATE OR REPLACE FUNCTION advance_delivery(p_order_id bigint, p_courier_id bigint, p_action text)
 RETURNS TABLE(order_id bigint, status order_status)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
@@ -172,11 +171,10 @@ BEGIN
         RAISE EXCEPTION 'Недопустимый переход статуса';
     END IF;
     UPDATE orders SET status = v_new WHERE id = p_order_id;
-    INSERT INTO order_status_history (order_id, previous_status, new_status)
-    VALUES (p_order_id, v_old, v_new);
     RETURN QUERY SELECT p_order_id, v_new;
 END $$;
 
+-- Записывает время первой оплаты только для вручённого заказа.
 CREATE OR REPLACE FUNCTION mark_order_paid(p_order_id bigint)
 RETURNS TABLE(order_id bigint, paid_at timestamptz)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
@@ -188,6 +186,7 @@ BEGIN
     END IF;
 END $$;
 
+-- Проверяет владельца заказа и разрешает отмену до назначения курьера.
 CREATE OR REPLACE FUNCTION cancel_order(p_order_id bigint, p_customer_id bigint)
 RETURNS TABLE(order_id bigint, status order_status)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
@@ -200,11 +199,10 @@ BEGIN
         RAISE EXCEPTION 'Заказ недоступен для отмены';
     END IF;
     UPDATE orders SET status = 'cancelled' WHERE id = p_order_id;
-    INSERT INTO order_status_history (order_id, previous_status, new_status)
-    VALUES (p_order_id, v_old, 'cancelled');
     RETURN QUERY SELECT p_order_id, 'cancelled'::order_status;
 END $$;
 
+-- Вызывает основную функцию оформления заказа и добавляет комментарий к доставке.
 CREATE OR REPLACE FUNCTION public.create_order(
     p_customer_id bigint,
     p_delivery_address_id bigint,
