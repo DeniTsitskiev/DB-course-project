@@ -44,6 +44,7 @@ class Order(BaseEntity):
     created_at: datetime | None = None
     ready_at: datetime | None = None
     paid_at: datetime | None = None
+    delivery_comment: str | None = None
 
     @classmethod
     def create(
@@ -53,12 +54,13 @@ class Order(BaseEntity):
         delivery_address_id: int,
         establishment_id: int,
         items: list[dict],
+        delivery_comment: str | None = None,
     ) -> "Order":
         """Создаёт заказ клиента с выбранным адресом, заведением и позициями."""
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT create_order(%s, %s, %s, %s::jsonb) AS order_id",
-                (customer_id, delivery_address_id, establishment_id, json.dumps(items)),
+                "SELECT create_order(%s, %s, %s, %s::jsonb, %s::text) AS order_id",
+                (customer_id, delivery_address_id, establishment_id, json.dumps(items), delivery_comment),
             )
             order_id = cur.fetchone()["order_id"]
         return cls.get_by_id(conn, order_id)
@@ -73,7 +75,7 @@ class Order(BaseEntity):
         """Фиксирует получение заказа курьером и начало доставки."""
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT * FROM advance_delivery(%s, %s, 'out_for_delivery'::order_status)",
+                "SELECT * FROM advance_delivery(%s, %s, 'pickup')",
                 (self.id, courier_id),
             )
             return cur.fetchone()
@@ -82,7 +84,7 @@ class Order(BaseEntity):
         """Фиксирует доставку заказа указанным курьером."""
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT * FROM advance_delivery(%s, %s, 'delivered'::order_status)",
+                "SELECT * FROM advance_delivery(%s, %s, 'deliver')",
                 (self.id, courier_id),
             )
             return cur.fetchone()
