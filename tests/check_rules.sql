@@ -60,5 +60,7 @@ BEGIN
     END;
     ASSERT NOT has_table_privilege('delivery_app', 'orders', 'UPDATE');
     ASSERT NOT has_table_privilege('delivery_app', 'sectors', 'UPDATE');
+    ASSERT NOT has_table_privilege('delivery_app', 'couriers', 'INSERT');
+    ASSERT NOT has_table_privilege('delivery_app', 'audit_log', 'INSERT');
 END $$;
 ROLLBACK;

@@ -235,8 +235,9 @@ GRANT SELECT ON customers, addresses, customer_addresses, establishments, produc
     delivery_assignments TO delivery_app;
 REVOKE INSERT, UPDATE ON customers, addresses, customer_addresses, establishments,
     products, vehicles, couriers FROM delivery_app;
+-- Курьеров создаёт владелец при загрузке данных. Приложение управляет сменой и транспортом.
 GRANT INSERT ON customers, addresses, customer_addresses, establishments,
-    products, vehicles, couriers TO delivery_app;
+    products, vehicles TO delivery_app;
 GRANT UPDATE (first_name, last_name, phone, email, archived_at) ON customers TO delivery_app;
 GRANT UPDATE (label) ON customer_addresses TO delivery_app;
 GRANT UPDATE (current_price, archived_at) ON products TO delivery_app;
