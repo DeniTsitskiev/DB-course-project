@@ -9,6 +9,8 @@ from .base import BaseEntity
 
 @dataclass
 class OrderItem:
+    """Позиция заказа с количеством и ценой товара."""
+
     order_id: int
     product_id: int
     quantity: int
@@ -17,6 +19,8 @@ class OrderItem:
 
 @dataclass
 class OrderStatusHistory:
+    """Запись об изменении статуса заказа."""
+
     id: int
     order_id: int
     previous_status: str | None
@@ -26,6 +30,8 @@ class OrderStatusHistory:
 
 @dataclass
 class Order(BaseEntity):
+    """Заказ клиента на доставку товаров."""
+
     table_name: ClassVar[str] = "orders"
 
     id: int | None
@@ -48,6 +54,7 @@ class Order(BaseEntity):
         establishment_id: int,
         items: list[dict],
     ) -> "Order":
+        """Создаёт заказ клиента с выбранным адресом, заведением и позициями."""
         with conn.cursor() as cur:
             cur.execute(
                 "SELECT create_order(%s, %s, %s, %s::jsonb) AS order_id",
@@ -57,11 +64,13 @@ class Order(BaseEntity):
         return cls.get_by_id(conn, order_id)
 
     def mark_ready(self, conn: psycopg.Connection) -> dict:
+        """Отмечает заказ готовым к передаче курьеру и возвращает результат операции."""
         with conn.cursor() as cur:
             cur.execute("SELECT * FROM mark_order_ready(%s)", (self.id,))
             return cur.fetchone()
 
     def pickup(self, conn: psycopg.Connection, courier_id: int) -> dict:
+        """Фиксирует получение заказа курьером и начало доставки."""
         with conn.cursor() as cur:
             cur.execute(
                 "SELECT * FROM advance_delivery(%s, %s, 'out_for_delivery'::order_status)",
@@ -70,6 +79,7 @@ class Order(BaseEntity):
             return cur.fetchone()
 
     def deliver(self, conn: psycopg.Connection, courier_id: int) -> dict:
+        """Фиксирует доставку заказа указанным курьером."""
         with conn.cursor() as cur:
             cur.execute(
                 "SELECT * FROM advance_delivery(%s, %s, 'delivered'::order_status)",
@@ -78,21 +88,25 @@ class Order(BaseEntity):
             return cur.fetchone()
 
     def pay(self, conn: psycopg.Connection) -> dict:
+        """Отмечает заказ оплаченным и возвращает результат операции."""
         with conn.cursor() as cur:
             cur.execute("SELECT * FROM mark_order_paid(%s)", (self.id,))
             return cur.fetchone()
 
     def cancel(self, conn: psycopg.Connection, customer_id: int) -> dict:
+        """Отменяет заказ по запросу указанного клиента и возвращает результат."""
         with conn.cursor() as cur:
             cur.execute("SELECT * FROM cancel_order(%s, %s)", (self.id, customer_id))
             return cur.fetchone()
 
     def get_items(self, conn: psycopg.Connection) -> list[OrderItem]:
+        """Возвращает позиции заказа с количеством и ценой на момент продажи."""
         with conn.cursor() as cur:
             cur.execute("SELECT * FROM order_items WHERE order_id = %s", (self.id,))
             return [OrderItem(**row) for row in cur.fetchall()]
 
     def get_history(self, conn: psycopg.Connection) -> list[OrderStatusHistory]:
+        """Возвращает историю изменений статуса заказа в хронологическом порядке."""
         with conn.cursor() as cur:
             cur.execute(
                 "SELECT * FROM order_status_history WHERE order_id = %s ORDER BY changed_at, id",

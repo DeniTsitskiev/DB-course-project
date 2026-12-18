@@ -7,6 +7,8 @@ from .base import BaseEntity
 
 @dataclass
 class Sector(BaseEntity):
+    """Сектор территории для распределения заказов."""
+
     table_name: ClassVar[str] = "sectors"
 
     id: int | None
@@ -15,6 +17,7 @@ class Sector(BaseEntity):
     is_active: bool = True
 
     def dispatch_next_order(self, conn: psycopg.Connection) -> int | None:
+        """Запускает распределение следующего заказа сектора и возвращает его идентификатор."""
         with conn.cursor() as cur:
             cur.execute("SELECT dispatch_next_order(%s) AS order_id", (self.id,))
             row = cur.fetchone()
@@ -23,6 +26,8 @@ class Sector(BaseEntity):
 
 @dataclass
 class Vehicle(BaseEntity):
+    """Транспортное средство курьера."""
+
     table_name: ClassVar[str] = "vehicles"
 
     id: int | None
@@ -31,6 +36,7 @@ class Vehicle(BaseEntity):
     load_capacity_kg: Decimal
 
     def save(self, conn: psycopg.Connection) -> int:
+        """Сохраняет транспортное средство и возвращает его идентификатор."""
         with conn.cursor() as cur:
             cur.execute(
                 """
