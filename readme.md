@@ -57,7 +57,7 @@
 ```powershell
 python -m venv venv
 .\venv\Scripts\python.exe -m pip install --upgrade pip
-.\venv\Scripts\python.exe -m pip install fastapi "uvicorn[standard]" "psycopg[binary]" pydantic pytest httpx allure-pytest
+pip install -r .\requirements.txt
 ```
 
 **Linux / macOS / Git Bash:**
