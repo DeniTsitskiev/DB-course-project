@@ -118,19 +118,34 @@ def generate(conn, count, seed):
     order_ids = ids("orders", count)
     # Один слот на курьера в час. Больше заказов приходится на обед и ужин.
     hours = [9, 11, 12, 13, 14, 17, 18, 19, 20, 21]
-    slots = rng.sample(range(180 * len(hours) * len(couriers)), count)
+    # На каждые 4000 заказов оставляем по одному в каждом активном статусе.
+    # Для двух статусов с назначением нужны разные курьеры на смене.
+    on_shift = {row[0] for row in conn.execute("SELECT id FROM couriers WHERE on_shift")}
+    workers = [i for i, cid in enumerate(couriers) if cid in on_shift]
+    rng.shuffle(workers)
+    groups = min(max(1, count // 4000), len(workers) // 2)
+    slots = rng.sample(range(180 * len(hours) * len(couriers)), count - 4 * groups)
+    # Сортируем до разбиения на пакеты COPY, чтобы ID росли вместе с датой.
+    schedule = []
+    for value in slots:
+        slot, worker = divmod(value, len(couriers))
+        day, hour = divmod(slot, len(hours))
+        created = (NOW - DAY * (day + 1)).replace(hour=hours[hour], minute=rng.randrange(6))
+        status = "cancelled" if rng.random() < .08 else "delivered"
+        schedule.append((created, worker, status))
+    for _ in range(groups):
+        schedule.extend([
+            (NOW - MIN * rng.randint(25, 35), workers.pop(), "out_for_delivery"),
+            (NOW - MIN * rng.randint(15, 30), 0, "awaiting_courier"),
+            (NOW - MIN * rng.randint(14, 17), workers.pop(), "courier_assigned"),
+            (NOW - MIN * rng.randint(1, 7), rng.randrange(len(couriers)), "placed"),
+        ])
+    schedule.sort()
     for start in range(0, count, 5000):
         orders, items, deliveries, history = [], [], [], []
         for i in range(start, min(start + 5000, count)):
             oid = order_ids[i]
-            slot, worker = divmod(slots[i], len(couriers))
-            day, hour = divmod(slot, len(hours))
-            created = (NOW - DAY * (day + 1)).replace(hour=hours[hour], minute=rng.randrange(6))
-            status = "cancelled" if rng.random() < .08 else "delivered"
-            if i < 4:
-                status = ["awaiting_courier", "courier_assigned", "out_for_delivery", "placed"][i]
-                created = NOW - MIN * [23, 16, 28, 4][i]
-                worker = i
+            created, worker, status = schedule[i]
             sector = worker % 16
             customer, address = rng.choice(clients[sector])
             shop = int(rng.random() ** 1.6 * len(shops))
