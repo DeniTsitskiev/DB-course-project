@@ -1,0 +1,191 @@
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+import allure
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import app, db
+from app.models.address import Address
+from app.models.customer import Customer
+
+
+def attach_json(name: str, data) -> None:
+    """Прикрепляет JSON-снимок ответа API или состояния БД к отчёту Allure."""
+    allure.attach(
+        json.dumps(data, ensure_ascii=False, indent=2, default=str),
+        name=name,
+        attachment_type=allure.attachment_type.JSON,
+    )
+
+
+@pytest.fixture(scope="module")
+def client():
+    """Если задана API_BASE_URL — бьёт в реальный сервер, иначе использует TestClient."""
+    base_url = os.getenv("API_BASE_URL")
+    if base_url:
+        with httpx.Client(base_url=base_url, timeout=10.0) as c:
+            yield c
+    else:
+        with TestClient(app) as c:
+            yield c
+
+
+@allure.feature("Транзакции и ООП-слой")
+@allure.story("Атомарность и откат (ROLLBACK)")
+@allure.title("Откат создания клиента и адреса при работе напрямую через ООП-классы")
+def test_oop_customer_and_address_rollback():
+    with allure.step("Создаём клиента и адрес внутри транзакции, затем выполняем rollback"):
+        with db.connection() as conn:
+            customer = Customer(
+                id=None, first_name="Тест", last_name="Откат", phone="+79990001122"
+            )
+            customer.save(conn)
+            addr = Address(id=None, address_text="ул. Вне зоны",
+                           x_m=3000, y_m=0)
+            customer.add_address(conn, addr, label="Тест")
+            attach_json(
+                "Состояние ДО rollback (внутри транзакции)",
+                {"customer_id": customer.id, "address_id": addr.id},
+            )
+            conn.rollback()
+
+    with allure.step("Проверяем в новом соединении, что клиент не сохранился в БД"):
+        with db.connection() as conn:
+            found = Customer.get_by_id(conn, customer.id)
+            attach_json(
+                "Результат SELECT после rollback",
+                {"customer_id": customer.id, "found_in_db": found},
+            )
+            assert found is None
+
+
+@allure.feature("Ограничения целостности")
+@allure.story("Бизнес-правило зоны доставки")
+@allure.title("Запрет оформления заказа на адрес вне сетки [-3000, 3000) -> HTTP 422")
+def test_api_out_of_zone_order_422(client):
+    with allure.step("1. Сохраняем адрес с координатой x_m=3000 (вне допустимой зоны)"):
+        addr_resp = client.post(
+            "/customers/1/addresses",
+            json={"address_text": "Дальний адрес",
+                  "x_m": 3000, "y_m": 0, "label": "Вне зоны"},
+        )
+        attach_json("Созданный адрес (вне зоны)", addr_resp.json())
+        assert addr_resp.status_code == 201
+        bad_addr_id = addr_resp.json()["id"]
+
+    with allure.step("2. Пытаемся оформить заказ на этот адрес — ожидаем HTTP 422"):
+        order_resp = client.post(
+            "/orders",
+            json={
+                "customer_id": 1,
+                "delivery_address_id": bad_addr_id,
+                "establishment_id": 1,
+                "items": [{"product_id": 1, "quantity": 1}],
+            },
+        )
+        attach_json(
+            "Ответ API при нарушении ограничения зоны",
+            {"status_code": order_resp.status_code, "body": order_resp.json()},
+        )
+        assert order_resp.status_code == 422
+
+
+@allure.feature("Жизненный цикл заказа")
+@allure.story("Сквозной бизнес-сценарий")
+@allure.title("Полный цикл заказа: placed -> ready -> pickup -> deliver -> pay")
+def test_api_full_order_lifecycle(client):
+    with allure.step("1. Создание заказа (статус placed)"):
+        create_resp = client.post(
+            "/orders",
+            json={
+                "customer_id": 1,
+                "delivery_address_id": 1,
+                "establishment_id": 1,
+                "items": [{"product_id": 1, "quantity": 2}],
+            },
+        )
+        assert create_resp.status_code == 201
+        order_id = create_resp.json()["id"]
+        attach_json("Состояние БД: после create_order",
+                    client.get(f"/orders/{order_id}").json())
+
+    with allure.step("2. Заведение помечает заказ готовым (mark_order_ready)"):
+        ready_resp = client.post(f"/orders/{order_id}/ready")
+        assert ready_resp.status_code == 200
+        detail = client.get(f"/orders/{order_id}").json()
+        attach_json("Состояние БД: после mark_order_ready", detail)
+        assert len(detail["items"]) == 1
+        assert len(detail["history"]) >= 2
+
+    assignment = detail["assignment"]
+    if assignment:
+        cid = assignment["courier_id"]
+        with allure.step(f"3. Курьер #{cid} забирает заказ (pickup -> out_for_delivery)"):
+            pickup_resp = client.post(
+                f"/orders/{order_id}/pickup", json={"courier_id": cid})
+            assert pickup_resp.status_code == 200
+            attach_json("Состояние БД: после pickup",
+                        client.get(f"/orders/{order_id}").json())
+
+        with allure.step(f"4. Курьер #{cid} вручает заказ (deliver -> delivered)"):
+            deliver_resp = client.post(
+                f"/orders/{order_id}/deliver", json={"courier_id": cid})
+            assert deliver_resp.status_code == 200
+            after_deliver = client.get(f"/orders/{order_id}").json()
+            attach_json("Состояние БД: после deliver", after_deliver)
+            assert after_deliver["order"]["status"] == "delivered"
+
+    with allure.step("5. Учебная отметка об оплате (mark_order_paid)"):
+        pay_resp = client.post(f"/orders/{order_id}/pay")
+        assert pay_resp.status_code == 200
+        final_state = client.get(f"/orders/{order_id}").json()
+        attach_json("Состояние БД: финальное (после pay)", final_state)
+        assert final_state["order"]["paid_at"] is not None
+
+
+@allure.feature("Конкурентный доступ")
+@allure.story("Защита от двойного назначения курьера")
+@allure.title("Два заказа одновременно переходят в ready — курьер не получает оба")
+def test_api_concurrent_ready_no_double_assign(client):
+    def make_order() -> int:
+        r = client.post(
+            "/orders",
+            json={
+                "customer_id": 1,
+                "delivery_address_id": 1,
+                "establishment_id": 1,
+                "items": [{"product_id": 1, "quantity": 1}],
+            },
+        )
+        assert r.status_code == 201
+        return r.json()["id"]
+
+    with allure.step("1. Создаём два заказа в одном секторе"):
+        id1, id2 = make_order(), make_order()
+        attach_json("Созданные заказы", {"order_1": id1, "order_2": id2})
+
+    with allure.step("2. Одновременно вызываем /ready из двух потоков"):
+        def call_ready(oid: int):
+            base_url = os.getenv("API_BASE_URL")
+            if base_url:
+                with httpx.Client(base_url=base_url, timeout=10.0) as c:
+                    return c.post(f"/orders/{oid}/ready")
+            with TestClient(app) as c:
+                return c.post(f"/orders/{oid}/ready")
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            r1, r2 = list(pool.map(call_ready, [id1, id2]))
+
+        assert r1.status_code == 200 and r2.status_code == 200
+
+    with allure.step("3. Проверяем, что один курьер не назначен сразу на два заказа"):
+        a1 = client.get(f"/orders/{id1}").json()["assignment"]
+        a2 = client.get(f"/orders/{id2}").json()["assignment"]
+        attach_json(
+            "Итоговые назначения в delivery_assignments",
+            {"order_1_assignment": a1, "order_2_assignment": a2},
+        )
+        if a1 and a2:
+            assert a1["courier_id"] != a2["courier_id"]
